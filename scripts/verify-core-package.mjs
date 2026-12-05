@@ -88,6 +88,7 @@ const allowedRuntimeExports = new Set([
   "ALTAIR_SCENE_FORMAT",
   "AltairDocumentRegistry",
   "altairCommandTypeKey",
+  "altairWorkspaceImporterService",
   "authoredNodeLines",
   "cloneAltairNodeGroup",
   "formatAuthoredText",
