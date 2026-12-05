@@ -1,8 +1,9 @@
+import { downloadStudioFile } from "./studio-host";
 import { tr } from "./i18n";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Tabs from "@radix-ui/react-tabs";
-import { Download, Upload, Plus, Star, Trash2, X } from "lucide-react";
+import { Download, Upload, Plus, Star, Trash2, X } from "@haneoka/altair-ui-react";
 import {
   altairCommandTypeKey,
   parseAltairSceneDocument,
@@ -115,16 +116,7 @@ export function CommandLibraryPanel({ session, onClose }: { session: EditorSessi
       setTab("groups");
     });
   const exportFile = () => {
-    const url = URL.createObjectURL(
-      new Blob([serializeAltairCommandLibrary(library)], {
-        type: "application/yaml",
-      }),
-    );
-    const anchor = window.document.createElement("a");
-    anchor.href = url;
-    anchor.download = "commands.yaml";
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadStudioFile(new Blob([serializeAltairCommandLibrary(library)], { type: "application/yaml" }), "commands.yaml");
   };
   return (
     <Dialog.Root
@@ -374,7 +366,8 @@ export function CommandLibraryPanel({ session, onClose }: { session: EditorSessi
                           onChange={(event) =>
                             setPicked((previous) => {
                               const next = new Set(previous);
-                              event.target.checked ? next.add(node.id) : next.delete(node.id);
+                              if (event.target.checked) next.add(node.id);
+                              else next.delete(node.id);
                               return next;
                             })
                           }

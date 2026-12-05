@@ -1,3 +1,4 @@
+import type { VegaPreviewRouteDecision } from "@haneoka/vega-protocol";
 import {
   AltairPreviewClient,
   bootstrapAltairPreview,
@@ -19,6 +20,19 @@ export interface AltairStudioEmbeddedPreviewConfig {
   /** One-use capability issued by the trusted local preview broker. */
   readonly token: string;
   readonly identity: VegaPreviewIdentity;
+}
+export interface StudioAudioStatus {
+  device: string;
+  channels: {
+    name: string;
+    category: string;
+    backend: string;
+    state: string;
+    playing: boolean;
+    position: number;
+    volume: number;
+    captured: boolean;
+  }[];
 }
 
 declare global {
@@ -54,6 +68,8 @@ export const studioPreviewConfig = (): AltairStudioEmbeddedPreviewConfig | undef
 export class StudioPreviewBridge {
   private client: AltairPreviewClient | undefined;
   private session: AltairPreviewSession | undefined;
+  private breakpointConfiguration: readonly VegaPreviewBreakpoint[] | undefined;
+  private connectionIdentity: VegaPreviewIdentity | undefined;
 
   async connect(target: Window, config: AltairStudioEmbeddedPreviewConfig): Promise<void> {
     this.close();
@@ -61,6 +77,7 @@ export class StudioPreviewBridge {
       timeoutMs: 8_000,
     });
     await this.adoptClient(client);
+    this.connectionIdentity = { ...config.identity };
   }
 
   /**
@@ -75,15 +92,22 @@ export class StudioPreviewBridge {
       timeoutMs: 8_000,
     });
     await this.adoptClient(client);
+    this.connectionIdentity = { ...identity };
   }
 
   /** Adopt a preview provider session contributed through Altair API 2. */
-  connectSession(session: AltairPreviewSession): void {
+  connectSession(
+    session: AltairPreviewSession,
+    initialBreakpoints?: readonly VegaPreviewBreakpoint[],
+    identity?: VegaPreviewIdentity,
+  ): void {
     if (!session || typeof session.request !== "function") {
       throw new TypeError("Altair preview session is invalid");
     }
     this.close();
     this.session = session;
+    this.breakpointConfiguration = initialBreakpoints ? structuredClone(initialBreakpoints) : undefined;
+    this.connectionIdentity = identity ? { ...identity } : undefined;
   }
 
   private async adoptClient(client: AltairPreviewClient): Promise<void> {
@@ -111,6 +135,12 @@ export class StudioPreviewBridge {
   async load(story: VegaJsonValue, commandIndex: number, signal?: AbortSignal): Promise<void> {
     const response = await this.request({ name: "runtime.load", story, commandIndex }, signal);
     if (response.status === "superseded") throw new Error("Preview load was superseded by a newer revision");
+  }
+
+  async loadExportRoute(story: VegaJsonValue, choiceRoute: readonly VegaPreviewRouteDecision[]): Promise<void> {
+    const response = await this.request({ name: "runtime.load", story, commandIndex: 0, choiceRoute });
+    if (response.status !== "executed")
+      throw new Error(response.error?.message ?? "Preview load was superseded by a newer revision");
   }
 
   async syncScene(
@@ -159,6 +189,33 @@ export class StudioPreviewBridge {
     await this.request({ name: "editor.run-from", commandIndex }, signal);
   }
 
+  /** Audition owners must distinguish executed requests from superseded ones. */
+  async auditionCommand(
+    command: Parameters<AltairPreviewClient["request"]>[0],
+    signal?: AbortSignal,
+  ): Promise<VegaJsonValue | undefined> {
+    const response = await this.request(command, signal);
+    if (response.status !== "executed") throw new Error("Animation audition was superseded");
+    return response.result;
+  }
+
+  async auditionCommandReceipt(
+    command: Parameters<AltairPreviewClient["request"]>[0],
+    signal?: AbortSignal,
+  ): Promise<{
+    readonly result: VegaJsonValue | undefined;
+    readonly revision: number;
+    readonly identity: VegaPreviewIdentity;
+  }> {
+    const identity = this.connectionIdentity;
+    if (!identity) throw new Error("Animation audition was superseded");
+    const response = await this.request(command, signal);
+    if (response.status !== "executed") throw new Error("Animation audition was superseded");
+    if (this.connectionIdentity !== identity || !Number.isSafeInteger(response.revision) || response.revision < 0)
+      throw new Error("Animation audition was superseded");
+    return { result: response.result, revision: response.revision, identity: { ...identity } };
+  }
+
   async runSnippet(commands: readonly VegaJsonValue[], label?: string, signal?: AbortSignal): Promise<void> {
     await this.request({ name: "editor.run-snippet", commands, ...(label ? { label } : {}) }, signal);
   }
@@ -172,12 +229,94 @@ export class StudioPreviewBridge {
   }
 
   async setBreakpoints(breakpoints: readonly VegaPreviewBreakpoint[], signal?: AbortSignal): Promise<void> {
-    await this.request({ name: "debug.breakpoints.set", breakpoints }, signal);
+    const response = await this.request({ name: "debug.breakpoints.set", breakpoints }, signal);
+    if (response.status !== "executed") throw new Error("Preview breakpoint update was superseded");
+    this.breakpointConfiguration = structuredClone(breakpoints);
   }
 
+  get configuredBreakpoints(): readonly VegaPreviewBreakpoint[] | undefined {
+    return this.breakpointConfiguration ? structuredClone(this.breakpointConfiguration) : undefined;
+  }
+
+  async setVariable(variable: string, value: VegaJsonValue, signal?: AbortSignal): Promise<void> {
+    const response = await this.request({ name: "debug.variables.set", variable, value }, signal);
+    if (response.status !== "executed") throw new Error("Variable update was superseded");
+  }
   async variables(signal?: AbortSignal): Promise<VegaJsonValue | undefined> {
     const response = await this.request({ name: "debug.variables" }, signal);
     return response.status === "executed" ? response.result : undefined;
+  }
+
+  async captureStage(
+    signal?: AbortSignal,
+    options?: { height: number; format: "image/png" | "image/jpeg" | "image/webp"; burnSubtitles?: boolean },
+  ): Promise<string> {
+    const response = await this.request({ name: "stage.capture", ...options }, signal);
+    const value = response.result as { image?: unknown } | undefined;
+    if (response.status !== "executed" || typeof value?.image !== "string")
+      throw new Error("Stage capture is unavailable");
+    return value.image;
+  }
+  async sampleTimeline(
+    commandIndex: number,
+    seconds: number,
+    signal?: AbortSignal,
+    source?: { id: string; story: VegaJsonValue },
+  ): Promise<void> {
+    const response = await this.request(
+      { name: "stage.timeline-sample", commandIndex, seconds, ...(source ? { source } : {}) },
+      signal,
+    );
+    if (response.status === "superseded") throw new DOMException("Timeline sample superseded", "AbortError");
+    if (response.status !== "executed") throw new Error(response.error?.message ?? "Timeline preview is unavailable");
+  }
+
+  async clearTimelineSample(): Promise<void> {
+    await this.request({ name: "stage.timeline-clear" }).catch(() => undefined);
+  }
+  async audioStatus(signal?: AbortSignal): Promise<StudioAudioStatus> {
+    const response = await this.request({ name: "audio.snapshot" }, signal);
+    if (response.status !== "executed") throw new Error(response.error?.message ?? "Audio device unavailable");
+    return response.result as unknown as StudioAudioStatus;
+  }
+
+  async startRecording(options: {
+    width: number;
+    height: number;
+    fps: number;
+    frameByFrame?: boolean;
+    transparentBackground?: boolean;
+    container: "webm" | "mp4" | "mov" | "gif" | "apng" | "wav";
+    burnSubtitles: boolean;
+  }): Promise<void> {
+    const response = await this.request({
+      name: "stage.recording.start",
+      ...options,
+      autoAdvance: true,
+    });
+    if (response.status !== "executed") throw new Error(response.error?.message ?? "Video recording failed");
+  }
+
+  async finishRecording(signal?: AbortSignal): Promise<{ blob: Blob; subtitles: string }> {
+    try {
+      const response = await this.request({ name: "stage.recording.stop" }, signal);
+      if (response.status !== "executed") throw new Error(response.error?.message ?? "Video recording failed");
+      const result = response.result as { size: number; mimeType: string; subtitles: string };
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      for (let offset = 0; offset < result.size; offset += 192 * 1024) {
+        const part = await this.request({ name: "stage.recording.read", offset }, signal);
+        if (part.status !== "executed") throw new Error("Video download failed");
+        const binary = atob((part.result as { data: string }).data);
+        parts.push(Uint8Array.from(binary, (letter) => letter.charCodeAt(0)));
+      }
+      return { blob: new Blob(parts, { type: result.mimeType }), subtitles: result.subtitles };
+    } finally {
+      if (!signal?.aborted) await this.releaseRecording();
+    }
+  }
+
+  async releaseRecording(): Promise<void> {
+    await this.request({ name: "stage.recording.release" }).catch(() => {});
   }
 
   async stageSnapshot(signal?: AbortSignal): Promise<VegaJsonValue | undefined> {
@@ -214,6 +353,8 @@ export class StudioPreviewBridge {
   }
 
   close(): void {
+    this.connectionIdentity = undefined;
+    this.breakpointConfiguration = undefined;
     this.client?.close();
     this.client = undefined;
     const session = this.session;
