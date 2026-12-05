@@ -31,7 +31,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: haneoka-gakuen/vega
-          ref: 2fa1b39c1176852db38a45b453c737e8e3439f5d
+          ref: 7ff7a45a59334e7873145ad96892d45cc5c241d6
           path: altair/.dependencies/vega
           persist-credentials: false
 
@@ -95,7 +95,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: haneoka-gakuen/altair-plugin-vega-preview
-          ref: 1e74bac498a5fb8b02745590b5a5d5b90fd425ef
+          ref: cb7d79481ff9277f274aa77502b867be36959fec
           path: altair/.dependencies/altair-plugin-vega-preview
           persist-credentials: false
 
