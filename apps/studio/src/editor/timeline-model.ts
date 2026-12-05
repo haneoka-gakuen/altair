@@ -378,15 +378,22 @@ export function createTimeline(
   };
 }
 
+function isSceneEnd(node: AltairAuthoredNode): boolean {
+  const { plugin, name } = node.type;
+  return (plugin === "haneoka.altair" && name === "end") ||
+    (plugin === "haneoka.altair-webgal" && name === "system.End");
+}
+
 export function timelineNavigationCommand(node: AltairAuthoredNode): boolean {
   const { plugin, name } = node.type;
-  return (plugin === "haneoka.altair-adv" && ["GoTo", "ChoiceSet", "ChoiceShow"].includes(name)) ||
-    (plugin === "haneoka.altair" && ["branch", "jump", "call", "return", "end", "input"].includes(name));
+  return isSceneEnd(node) ||
+    (plugin === "haneoka.altair-adv" && ["GoTo", "ChoiceSet", "ChoiceShow"].includes(name)) ||
+    (plugin === "haneoka.altair" && ["branch", "jump", "call", "return", "input"].includes(name));
 }
 
 export function inferredSceneTimeline(scene: AltairSceneDocument): AltairAuthoredNode | undefined {
   const end = scene.nodes.at(-1);
-  const children = end?.type.plugin === "haneoka.altair" && end.type.name === "end"
+  const children = end && isSceneEnd(end)
     ? scene.nodes.slice(0, -1)
     : scene.nodes;
   if (!children.length || (children.length === 1 && isTimeline(children[0]!)) ||
