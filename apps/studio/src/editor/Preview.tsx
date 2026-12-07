@@ -21,6 +21,10 @@ import { VEGA_ADV_OPCODE, VEGA_SYSTEM_OPCODE } from "@haneoka/vega-protocol";
 import { createPortal } from "react-dom";
 import { Bug } from "@haneoka/altair-ui-react";
 import { TaskSheet } from "./authoring/TaskSheet";
+function isUnpreparedPreviewPath(error: unknown): boolean {
+  const detail = error instanceof Error ? error.message : String(error);
+  return /^Scene boundary \d+ is (?:not prepared|unreachable) on the selected decision path$/.test(detail);
+}
 export interface PreviewSurfaceActions {
   canExportVideo: boolean;
   videoRecording: boolean;
@@ -73,7 +77,7 @@ export function Preview({
     if (error instanceof DOMException && error.name === "AbortError") return;
     if (error instanceof Error && error.name === "AbortError") return;
     const detail = error instanceof Error ? error.message : String(error);
-    const message = /^Scene boundary \d+ is not prepared on the selected decision path$/.test(detail)
+    const message = isUnpreparedPreviewPath(error)
       ? "Choose a branch before previewing this statement"
       : tr(detail);
     setPreviewError(true);
@@ -205,7 +209,18 @@ export function Preview({
             if (controller.signal.aborted) return;
             restoredBreakpoints.current = undefined;
           }
-          if (commandIndex !== 0) await bridge.current.seek(commandIndex, controller.signal);
+          if (commandIndex !== 0) {
+            try {
+              await bridge.current.seek(commandIndex, controller.signal);
+            } catch (error) {
+              if (!isUnpreparedPreviewPath(error)) throw error;
+              if (controller.signal.aborted) return;
+              // The scene is loaded at its entry; the cursor is on a route that hasn't been played.
+              setSynchronized(true);
+              fail(error);
+              return;
+            }
+          }
           if (!controller.signal.aborted) {
             setSynchronized(true);
             setPreviewError(false);
@@ -275,8 +290,8 @@ export function Preview({
     };
   }, [ready, synchronized, state.compilation, state.project, state.compiling, session]);
   useEffect(() => {
-    audition.current?.setReady(ready && synchronized && !editingTransform && !state.compiling && !state.error);
-  }, [ready, synchronized, editingTransform, state.compiling, state.error]);
+    audition.current?.setReady(ready && synchronized && !previewError && !editingTransform && !state.compiling && !state.error);
+  }, [ready, synchronized, previewError, editingTransform, state.compiling, state.error]);
   const auditionOwned = Boolean(state.animationAudition?.owned);
   useEffect(() => {
     const previous = session.getSnapshot().preview;
@@ -514,7 +529,7 @@ export function Preview({
               <StageTransformEditor
                 session={session}
                 bridge={bridge.current}
-                ready={ready && synchronized && !auditionOwned}
+                ready={ready && synchronized && !previewError && !auditionOwned}
                 onEditingChange={setEditingTransform}
               />
               <AnimationAuditionControls session={session} />
@@ -578,7 +593,7 @@ export function Preview({
         )}
         <button
           disabled={!ready || !synchronized || state.compiling || editingTransform || auditionOwned}
-          onClick={() => run((b) => b.play())}
+          onClick={() => void session.resumePreview()}
           aria-label={tr("Play")}
           title={tr("Play")}
         >
@@ -586,7 +601,7 @@ export function Preview({
         </button>
         <button
           disabled={!ready || !synchronized || state.compiling || editingTransform || auditionOwned}
-          onClick={() => run((b) => b.runScene(0))}
+          onClick={() => void session.restartPreview()}
           aria-label={tr("Run from the beginning")}
           title={tr("Run from the beginning")}
         >
@@ -634,7 +649,7 @@ export function Preview({
           <StageTransformEditor
             session={session}
             bridge={bridge.current}
-            ready={ready && synchronized && !auditionOwned}
+            ready={ready && synchronized && !previewError && !auditionOwned}
             onEditingChange={setEditingTransform}
           />
         </>
