@@ -121,6 +121,7 @@ import {
   type TimelineTimingContext,
 } from "./timeline-model";
 import { timelineRangeKey, timelineScrubSeconds, timelineStepSeconds } from "./timeline-transport";
+import { sceneSequenceEntryNodes, sceneSequenceTiming, type SceneSequenceTiming } from "./scene-sequence-timing";
 import { tr, useStudioI18n } from "./i18n";
 import { downloadStudioFile } from "./studio-host";
 
@@ -894,33 +895,60 @@ function SceneSequence({
   text,
   selected,
   locale,
+  nodes,
+  entryNodes,
   onSelectStatement,
 }: {
   session: EditorSession;
   text: string;
   selected: string | undefined;
   locale: string;
+  nodes?: readonly AltairAuthoredNode[];
+  entryNodes?: ReadonlySet<string>;
   onSelectStatement?(statement: EditorStatement): void;
 }) {
+  const { i18n } = useStudioI18n();
+  const timing = useMemo(() => sceneSequenceTiming(nodes ?? [], entryNodes), [nodes, entryNodes]);
   const statements = useMemo(
-    () => nativeStatements(text).filter((entry) => nativeStatementIsVisible(entry.node)),
-    [text],
+    () => nativeStatements(text).filter((entry) => timing.has(entry.id) || nativeStatementIsVisible(entry.node)),
+    [text, timing],
   );
+  const number = useMemo(
+    () => new Intl.NumberFormat(i18n.resolvedLanguage ?? "en", { maximumFractionDigits: 3 }),
+    [i18n.resolvedLanguage],
+  );
+  const timingLabel = (row: SceneSequenceTiming | undefined) => {
+    if (!row) return "";
+    switch (row.kind) {
+      case "fixed":
+        return tr("timeline.sectionTime", { start: number.format(row.start), end: number.format(row.end) });
+      case "input":
+        return tr("timeline.manualWait");
+      case "unfixedDialogue":
+        return tr("timeline.unfixedDialogue");
+      case "immediate":
+        return tr("field.Talk.noWait");
+    }
+  };
   return (
     <ol className="timeline-scene-sequence" aria-label={tr("Scene")}>
-      {statements.map((entry, index) => (
-        <li key={entry.id}>
-          <button
-            type="button"
-            aria-pressed={entry.id === selected}
-            onClick={() => (onSelectStatement ? onSelectStatement(entry) : session.select(entry.line))}
-          >
-            <span>{index + 1}</span>
-            <strong>{nativeNodeLabel(entry.node)}</strong>
-            <small>{nativeNodeExcerpt(entry.node, locale)}</small>
-          </button>
-        </li>
-      ))}
+      {statements.map((entry, index) => {
+        const subtitle = [timingLabel(timing.get(entry.id)), nativeNodeExcerpt(entry.node, locale)]
+          .filter(Boolean).join(" · ");
+        return (
+          <li key={entry.id}>
+            <button
+              type="button"
+              aria-pressed={entry.id === selected}
+              onClick={() => (onSelectStatement ? onSelectStatement(entry) : session.select(entry.line))}
+            >
+              <span>{index + 1}</span>
+              <strong>{nativeNodeLabel(entry.node)}</strong>
+              <small title={subtitle || undefined}>{subtitle}</small>
+            </button>
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -1113,6 +1141,10 @@ export function TimelineEditor({
       return undefined;
     }
   }, [state.documents]);
+  const sequenceEntryNodes = useMemo(
+    () => (!current && workspace && sceneId ? sceneSequenceEntryNodes(workspace, sceneId) : undefined),
+    [current, workspace, sceneId],
+  );
   const sources = useMemo(() => (workspace ? listReusableTimelines(workspace) : []), [workspace]);
   const sourceByKey = useMemo(() => new Map(sources.map((source) => [sourceKey(source), source])), [sources]);
   const nameOf = useMemo(
@@ -2261,6 +2293,8 @@ export function TimelineEditor({
                   text={doc.text}
                   selected={state.selectedNodeId}
                   locale={timing.locale ?? "und"}
+                  nodes={scene?.nodes}
+                  entryNodes={sequenceEntryNodes}
                   onSelectStatement={(entry) => {
                     session.select(entry.line);
                     selectCue(entry.id);
