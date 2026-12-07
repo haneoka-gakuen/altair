@@ -12,6 +12,7 @@ import {
   StepForward,
 } from "@haneoka/altair-ui-react";
 import { useStudioI18n } from "../i18n";
+import { timelineRangeKey } from "../timeline-transport";
 import type { TimelineTransportState } from "./DockPanel";
 import type { CastRef } from "./Manuscript";
 
@@ -200,9 +201,22 @@ export function StageDock({
             >
               <StepForward aria-hidden />
             </button>
-            <output className="author-stage-timecode" aria-live="off">
-              {timelineTransport.seconds.toFixed(2)} s / {timelineTransport.duration.toFixed(2)} s
-            </output>
+            <label className="author-stage-position">
+              <input
+                type="range"
+                min={0}
+                max={timelineTransport.duration}
+                step="any"
+                value={timelineTransport.seconds}
+                disabled={!timelineTransport.ready}
+                aria-label={t("Timeline playhead")}
+                onChange={(event) => timelineTransport.scrub(event.currentTarget.valueAsNumber)}
+                onKeyDown={(event) => timelineRangeKey(event, timelineTransport)}
+              />
+              <output aria-live="off">
+                {timelineTransport.seconds.toFixed(2)} s / {timelineTransport.duration.toFixed(2)} s
+              </output>
+            </label>
           </>
         ) : (
           <>

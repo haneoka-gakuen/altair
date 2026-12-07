@@ -120,6 +120,7 @@ import {
   type TimelineCue,
   type TimelineTimingContext,
 } from "./timeline-model";
+import { timelineRangeKey, timelineScrubSeconds, timelineStepSeconds } from "./timeline-transport";
 import { tr, useStudioI18n } from "./i18n";
 import { downloadStudioFile } from "./studio-host";
 
@@ -1177,8 +1178,7 @@ export function TimelineEditor({
   const scrub = useCallback(
     (seconds: number) => {
       if (!state.preview?.ready) return;
-      const snapped = Math.round(seconds * frameRate) / frameRate;
-      playhead.request(Math.max(0, Math.min(scrubDuration, snapped)));
+      playhead.request(timelineScrubSeconds(seconds, scrubDuration, frameRate));
     },
     [state.preview?.ready, frameRate, scrubDuration, playhead.request],
   );
@@ -1193,8 +1193,9 @@ export function TimelineEditor({
   transportActionsRef.current = {
     scrub,
     stepFrame: (delta, secondsStep) => {
-      const increment = secondsStep ?? 1 / frameRate;
-      scrub(playheadSeconds + delta * increment);
+      scrub(secondsStep === undefined
+        ? timelineStepSeconds(playheadSeconds, delta, frameRate)
+        : playheadSeconds + delta * secondsStep);
     },
     seekStart: () => scrub(0),
     seekEnd: () => scrub(scrubDuration),
@@ -1624,7 +1625,7 @@ export function TimelineEditor({
       event.preventDefault();
       event.stopPropagation();
       const delta = event.key === "ArrowLeft" ? -1 : 1;
-      scrub(playheadSeconds + delta * (event.shiftKey ? 1 : 1 / frameRate));
+      transportActionsRef.current.stepFrame(delta, event.shiftKey ? 1 : undefined);
       return;
     }
     if ((event.key === "Home" || event.key === "End") && current && scrubDuration > 0 && state.preview?.ready) {
@@ -2247,8 +2248,9 @@ export function TimelineEditor({
                   aria-label={tr("Timeline playhead")}
                   min={0}
                   max={scrubDuration}
-                  step={1 / frameRate}
+                  step="any"
                   value={playheadSeconds}
+                  onKeyDown={(event) => timelineRangeKey(event, transportActionsRef.current)}
                   disabled={!state.preview?.ready}
                   onChange={(event) => scrub(event.currentTarget.valueAsNumber)}
                 />

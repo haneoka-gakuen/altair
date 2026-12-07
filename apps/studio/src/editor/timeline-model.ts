@@ -12,6 +12,7 @@ import {
   rippleTimelineFollowing,
   timelineCommandBlocksFollowing,
   timelineCueDuration,
+  timelineDialogueAdvance,
   timelineTrackState,
   type TimelineTrackState,
   type ResolvedTimelineCue,
@@ -281,7 +282,9 @@ export const isTimeline = (node: AltairAuthoredNode) =>
 export function durationField(node: AltairAuthoredNode): { key: string; scale: number } | undefined {
   if (isTimelineReference(node)) return { key: "sourceOutSeconds", scale: 1 };
   if (node.type.plugin === "haneoka.altair" && node.type.name === "propertyClip") return { key: "clip", scale: 1 };
-  if (isTimedDialogue(node)) return node.arguments.noWait ? undefined : { key: "advanceAfterSeconds", scale: 1 };
+  if (isTimedDialogue(node)) return timelineDialogueAdvance(node).kind === "immediate"
+    ? undefined
+    : { key: "advanceAfterSeconds", scale: 1 };
   for (const key of ["durationSeconds", "durationMs", "duration", "fadeDuration", "transitionDuration"])
     if (Object.hasOwn(node.arguments, key)) return { key, scale: key === "durationMs" ? 1000 : 1 };
   const definition = nativeCommands.find(

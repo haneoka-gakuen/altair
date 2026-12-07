@@ -205,6 +205,16 @@ export function timelineCommandBlocksFollowing(node: AltairAuthoredNode): boolea
   return !(node.arguments.noWait ?? original?.noWait) && !(node.arguments.parallel ?? original?.parallel);
 }
 
+export function timelineDialogueAdvance(node: AltairAuthoredNode):
+  | { kind: "immediate" }
+  | { kind: "fixed"; seconds: number }
+  | { kind: "estimated" } {
+  const original = record(node.extensions?.fields);
+  if (node.arguments.noWait ?? original?.noWait) return { kind: "immediate" };
+  const fixed = seconds(node.arguments.advanceAfterSeconds ?? original?.advanceAfterSeconds, -1);
+  return fixed >= 0 ? { kind: "fixed", seconds: fixed } : { kind: "estimated" };
+}
+
 function localizedText(text: JsonValue | undefined, locale?: string): string {
   if (typeof text === "string") return text;
   const byLocale = record(text);
@@ -287,9 +297,9 @@ export function timelineCueDuration(node: AltairAuthoredNode, context: TimelineT
   const original = record(node.extensions?.fields);
   if (node.disabled) return 0;
   if (isTimedDialogue(node)) {
-    if (args.noWait ?? original?.noWait) return 0;
-    const fixed = seconds(args.advanceAfterSeconds ?? original?.advanceAfterSeconds, -1);
-    return fixed >= 0 ? fixed : estimatedDialogueSeconds(node, context);
+    const advance = timelineDialogueAdvance(node);
+    if (advance.kind === "immediate") return 0;
+    return advance.kind === "fixed" ? advance.seconds : estimatedDialogueSeconds(node, context);
   }
   if (node.type.plugin === "haneoka.altair-adv" && node.type.name === "Voice") {
     const refs = Array.isArray(args.voiceRefs) ? args.voiceRefs : [];
@@ -1379,7 +1389,7 @@ export function resolveTimelineCues(
       durationSeconds: timelineCueDuration(child, childContext),
       track,
       ...(anchor ? { anchor } : {}),
-      ...(isTimedDialogue(child) && !child.arguments.noWait && seconds(child.arguments.advanceAfterSeconds, -1) < 0
+      ...(!child.disabled && isTimedDialogue(child) && timelineDialogueAdvance(child).kind === "estimated"
         ? { estimated: true }
         : {}),
     };

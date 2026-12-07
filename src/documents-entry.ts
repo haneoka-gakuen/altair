@@ -14,6 +14,7 @@ export {
   rippleTimelineFollowing,
   timelineCommandBlocksFollowing,
   timelineCueDuration,
+  timelineDialogueAdvance,
   timelineTrackState,
   type TimelineTrackState,
   timelineSubRip,
