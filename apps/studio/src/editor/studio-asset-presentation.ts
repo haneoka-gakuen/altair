@@ -28,6 +28,7 @@ export function studioAssetPresentation(node: ResourceBrowserNode, artwork: (sou
         ...projection.data,
         faceImage: imageUrl(projection.data.faceImage),
         thumbnailImage: imageUrl(projection.data.thumbnailImage),
+        ...(projection.kind === "live2d" ? { bandImage: imageUrl(projection.data.bandImage) } : {}),
         preview: {
           ...images,
           image: primary || (projection.kind === "live2d" && !runtime ? image : ""),
