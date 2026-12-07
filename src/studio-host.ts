@@ -43,6 +43,7 @@ export interface StudioAssetCatalogue {
     path: readonly string[];
     name: string;
     title: string;
+    detail?: string;
     image: string;
     presentation?: { readonly kind: "live2d" | "spine"; readonly data: Readonly<Record<string, unknown>> };
     displayKind: string;

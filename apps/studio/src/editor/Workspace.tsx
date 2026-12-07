@@ -5,6 +5,7 @@ import { tr, useStudioI18n } from "./i18n";
 import { InterfaceLanguage } from "./InterfaceLanguage";
 import { ProjectSettings } from "./ProjectSettings";
 import { executeStudioAction, registerStudioActions, studioIntent } from "./studio-host";
+import { studioAssetPresentation } from "./studio-asset-presentation";
 import type { StudioAssetRequest, StudioAssetCatalogue, StudioProjectFile } from "@haneoka/altair/studio-host";
 import type { PublicResourcePickerController } from "./public-resource-controller";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -168,47 +169,15 @@ export function Workspace({ session, onHome, externalError, onClearError }: {
     const snapshot = controller.getSnapshot();
     if (snapshot.error) throw new Error(snapshot.error);
     const { publicResourceRequestUrl } = await import("./public-resource-host");
+    const artwork = (source: string) => snapshot.scope
+      ? publicResourceRequestUrl(new URL(source, snapshot.scope.origin).href, snapshot.scope)
+      : "";
     return {
       layout: snapshot.layout,
       path: snapshot.path,
       selectedId: snapshot.selectedFileId || "",
       nodes: snapshot.nodes.map((node) => ({
-        id: node.id,
-        type: node.type,
-        path: node.path,
-        name: node.name,
-        title: node.description || node.name,
-        image:
-          node.type === "file" && node.previewUrl && snapshot.scope
-            ? publicResourceRequestUrl(new URL(node.previewUrl, snapshot.scope.origin).href, snapshot.scope)
-            : "",
-        ...(node.type === "file" && node.presentation && snapshot.scope
-          ? {
-              presentation: {
-                kind: node.presentation.kind,
-                data: {
-                  ...node.presentation.data,
-                  faceImage:
-                    typeof node.presentation.data.faceImage === "string"
-                      ? publicResourceRequestUrl(
-                          new URL(node.presentation.data.faceImage, snapshot.scope.origin).href,
-                          snapshot.scope,
-                        )
-                      : "",
-                  preview: {
-                    ...(node.presentation.data.preview as Record<string, unknown>),
-                    image: node.previewUrl
-                      ? publicResourceRequestUrl(new URL(node.previewUrl, snapshot.scope.origin).href, snapshot.scope)
-                      : "",
-                    url: node.previewUrl
-                      ? publicResourceRequestUrl(new URL(node.previewUrl, snapshot.scope.origin).href, snapshot.scope)
-                      : "",
-                  },
-                },
-              },
-            }
-          : {}),
-        displayKind: node.type === "file" ? node.displayKind : "directory",
+        ...studioAssetPresentation(node, artwork),
         available:
           node.type === "directory" ||
           (node.available &&
