@@ -187,6 +187,7 @@ export function TimelineTracks({
   onMarkerMove(id: string, seconds: number): void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
+  const [viewportWidth, setViewportWidth] = useState(0);
   const [pixelsPerSecond, setPixelsPerSecond] = useState(48);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
@@ -247,25 +248,33 @@ export function TimelineTracks({
     return (target as HTMLElement | undefined)?.dataset.row;
   };
   useEffect(() => {
-    const minimum = () => Math.max(120, (scroller.current?.clientWidth ?? 0) - HEADER - 16) / end;
+    const element = scroller.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => setViewportWidth(element.clientWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const fitScale = Math.max(120, viewportWidth - HEADER - 16) / end;
+  const minimumScale = Math.min(4, fitScale);
+  useEffect(() => {
     onApi?.({
       zoomIn: () => setPixelsPerSecond((value) => Math.min(2000, value * 1.5)),
-      zoomOut: () => setPixelsPerSecond((value) => Math.max(Math.min(4, minimum()), value / 1.5)),
+      zoomOut: () => setPixelsPerSecond((value) => Math.max(minimumScale, value / 1.5)),
       fit: () => {
         if (scroller.current) scroller.current.scrollLeft = 0;
-        setPixelsPerSecond(minimum());
+        setPixelsPerSecond(fitScale);
       },
     });
     return () => onApi?.(null);
-  }, [onApi, end]);
+  }, [onApi, fitScale, minimumScale]);
   useEffect(() => {
     const element = scroller.current;
-    if (!element || playhead === undefined) return;
+    if (!element || !viewportWidth || playhead === undefined) return;
     const x = playhead * pixelsPerSecond;
-    const visible = element.clientWidth - HEADER;
+    const visible = viewportWidth - HEADER;
     if (x < element.scrollLeft || x > element.scrollLeft + visible - 24)
       element.scrollLeft = Math.max(0, x - visible / 3);
-  }, [playhead, pixelsPerSecond]);
+  }, [playhead, pixelsPerSecond, viewportWidth]);
 
   const snapCandidates = (exclude: ReadonlySet<string>) => [
     0,
@@ -403,7 +412,7 @@ export function TimelineTracks({
         event.preventDefault();
         const element = scroller.current!;
         const anchor = timeAt(event.clientX);
-        const next = Math.min(2000, Math.max(Math.min(4, (element.clientWidth - HEADER - 16) / end), pixelsPerSecond * (event.deltaY < 0 ? 1.2 : 1 / 1.2)));
+        const next = Math.min(2000, Math.max(minimumScale, pixelsPerSecond * (event.deltaY < 0 ? 1.2 : 1 / 1.2)));
         setPixelsPerSecond(next);
         requestAnimationFrame(() => {
           element.scrollLeft = Math.max(0, anchor * next - (event.clientX - element.getBoundingClientRect().left - HEADER));
