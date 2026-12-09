@@ -78,7 +78,7 @@ export function ProjectPlugins({ session }: { session: EditorSession }) {
                 <span>
                   <strong>{entry?.name ?? plugin.id}</strong>
                   <small>
-                    {plugin.version} · {plugin.id}
+                    {plugin.version}, {plugin.id}
                   </small>
                   {reason && <small>{reason}</small>}
                 </span>

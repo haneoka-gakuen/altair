@@ -114,7 +114,7 @@ export function DebugPanel({
           ))}
         </div>
         <span aria-live="polite" className={connected ? "runtime-connected" : "runtime-offline"}>
-          {connected ? `${executionState}${busy ? " · busy" : ""}` : "runtime unavailable"}
+          {connected ? `${executionState}${busy ? ", busy" : ""}` : "runtime unavailable"}
         </span>
         <div aria-label="Runtime execution controls" className="debug-controls" role="group">
           <button disabled={!connected || busy} onClick={onPause} title="Pause runtime">

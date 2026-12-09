@@ -83,7 +83,7 @@ function collectAudioTracks(
         },
       };
       if (track) track.clips.push(clip);
-      else tracks.set(id, { name: [...labels, cue.trackName].join(" · "), clips: [clip] });
+      else tracks.set(id, { name: [...labels, cue.trackName].join(", "), clips: [clip] });
     }
   }
   return tracks;

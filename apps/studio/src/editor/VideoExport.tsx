@@ -305,7 +305,7 @@ export function VideoExport({
                   {progress.phase === "mix"
                     ? tr("Mixing audio")
                     : frameByFrame
-                      ? tr("Frame {{frame}} · {{seconds}} s", {
+                      ? tr("Frame {{frame}}, {{seconds}} s", {
                           frame: progress.frame,
                           seconds: progress.seconds.toFixed(1),
                         })
@@ -343,7 +343,7 @@ export function VideoExport({
                     <option value="wav">WAV</option>
                     {imageFormats.map((item) => (
                       <option key={item} value={item}>
-                        {tr("Current frame")} · {item === "jpeg" ? "JPG" : item.toUpperCase()}
+                        {tr("Current frame")}, {item === "jpeg" ? "JPG" : item.toUpperCase()}
                       </option>
                     ))}
                   </select>

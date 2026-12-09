@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  createTimelineTimingContext,
   parseAltairProjectDocument,
   parseAltairSceneDocument,
   serializeAltairDocument,
@@ -41,7 +40,7 @@ import {
   type MediaInsertOverride,
   type ProjectMediaItem,
 } from "./project-media";
-import { appendTimelineCue, createTimeline, isTimeline } from "../timeline-model";
+import { duplicateNodes, insertNodes, moveStatement, removeNodes } from "../model/edit-commands";
 import "./integration.css";
 import { Preview, type PreviewSurfaceActions } from "../Preview";
 import { ArrowUp, ArrowDown, Copy, Trash2 } from "@haneoka/altair-ui-react";
@@ -218,7 +217,7 @@ function noteKind(node: AltairAuthoredNode): StudioNote["kind"] {
 }
 function label(node: AltairAuthoredNode): string {
   const resource = node.arguments.motionName || node.arguments.expressionName;
-  return [nativeNodeLabel(node), resource].filter(Boolean).join(" · ");
+  return [nativeNodeLabel(node), resource].filter(Boolean).join(", ");
 }
 function makeLines(session: EditorSession, scene: AltairSceneDocument, cast: CastRef[], locale: string): StudioLine[] {
   const castById = new Map(cast.map((member) => [member.castId, member]));
@@ -499,27 +498,7 @@ function createBridge(session: EditorSession, notify: (message: string) => void)
         },
         extensions: { fields: { targets: line.speakers.map((target) => ({ target })), lipSyncTargets: line.speakers } },
       };
-      const index = after ? entry.scene.nodes.findIndex((root) => nodes(root).some((node) => node.id === after)) : -1;
-      const root = entry.scene.nodes[index];
-      if (root && isTimeline(root)) {
-        const timing = createTimelineTimingContext({
-          project: ctx.project,
-          scenes: ctx.scenes.map((entry) => entry.scene),
-        });
-        const afterCue = root.children?.find((child) => nodes(child).some((node) => node.id === after));
-        const timeline = appendTimelineCue(root, node, timing, afterCue?.id);
-        storeScene(session, {
-          ...entry.scene,
-          nodes: entry.scene.nodes.map((entry) => entry === root ? timeline : entry),
-        });
-        return id;
-      }
-      storeScene(session, {
-        ...entry.scene,
-        nodes: entry.scene.nodes.length
-          ? [...entry.scene.nodes.slice(0, index + 1), node, ...entry.scene.nodes.slice(index + 1)]
-          : [createTimeline([node], true)],
-      });
+      insertNodes(session, { kind: "after", sceneId: entry.scene.id, after, wrapEmpty: true }, [node]);
       return id;
     },
     openScene(id) {
@@ -527,16 +506,17 @@ function createBridge(session: EditorSession, notify: (message: string) => void)
       if (entry) run(session.activate(entry.doc.path));
     },
     options: (request, signal) => options(session, request, signal),
+    // Every playback request goes through the session's single transport.
     seek(scene, id) {
-      run(select(scene, id).then((root) => (root ? session.previewAt(root.id) : undefined)));
+      run(select(scene, id).then((root) => root && session.transport.cue(root.id)));
     },
     play(scene, id) {
-      run(select(scene, id).then((root) => (root ? session.previewAt(root.id, true) : undefined)));
+      run(select(scene, id).then((root) => root && session.transport.runFrom(root.id)));
     },
-    stop: () => run(session.pausePreview()),
-    resume: () => run(session.resumePreview()),
-    restart: () => run(session.restartPreview()),
-    seekIndex: (index) => run(session.seekPreview(index)),
+    stop: () => session.transport.pause(),
+    resume: () => session.transport.resumeStory(),
+    restart: () => session.transport.restartStory(),
+    seekIndex: (index) => session.transport.cueIndex(index),
     undo: () => session.undo(),
     redo: () => session.redo(),
   };
@@ -574,9 +554,6 @@ export function AuthoringSession({
   const clearAssetSelection = useCallback(() => setSelectedAssetId(null), []);
   const [importingMedia, setImportingMedia] = useState(false);
   const [timelineOpenRequest, setTimelineOpenRequest] = useState(0);
-  const [pendingMediaCue, setPendingMediaCue] = useState<{ sceneId: string; node: AltairAuthoredNode }>();
-  const consumeMediaCue = useCallback((id: string) =>
-    setPendingMediaCue((pending) => pending?.node.id === id ? undefined : pending), []);
   const timelineMediaInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     setSelectedAssetId(null);
@@ -757,7 +734,7 @@ export function AuthoringSession({
           ?.lines.filter((line) => state.authoringSelection!.lines.includes(line.id))
           .flatMap((line) => [line.id, ...line.notes.map((note) => note.id)])
       : undefined;
-  const selectCue = (sceneId: string, nodeId: string | null) => {
+  const selectCue = (sceneId: string, nodeId: string | null, nodeIds?: readonly string[]) => {
     if (nodeId !== null) setSelectedAssetId(null);
     const previous = session.getSnapshot().authoringSelection;
     if (nodeId === null) {
@@ -780,12 +757,23 @@ export function AuthoringSession({
       ?? rows.find((line) => line.id === previous?.cursor && containsCue(line))
       ?? rows.find(containsCue);
     const lineId = row?.id ?? null;
-    session.setAuthoringSelection(sceneId, lineId ? [lineId] : [], lineId, nodeId);
+    session.setAuthoringSelection(sceneId, lineId ? [lineId] : [], lineId, nodeId, nodeIds);
   };
+  /** Media goes onto the shown timeline at the playhead, or after the cursor when no timeline of this scene is shown. */
   const insertMediaItem = (item: ProjectMediaItem, override?: MediaInsertOverride) => {
     try {
-      setPendingMediaCue({ sceneId: active.scene.id, node: buildMediaAuthoredNode(item, override) });
+      const sceneId = active.scene.id;
+      const node = buildMediaAuthoredNode(item, override);
+      const target = session.transport.getSnapshot().target;
+      insertNodes(
+        session,
+        target?.sceneId === sceneId
+          ? { kind: "time", sceneId, timelineId: target.timelineId, seconds: session.transport.getSnapshot().seconds, mode: "overwrite" }
+          : { kind: "after", sceneId, after: state.authoringSelection?.cursor ?? null, wrapEmpty: true },
+        [node],
+      );
       setSelectedAssetId(null);
+      selectCue(sceneId, node.id);
       setTimelineOpenRequest((value) => value + 1);
     } catch (error) {
       notify(error instanceof Error ? tr(error.message) : String(error));
@@ -835,14 +823,17 @@ export function AuthoringSession({
     const renderActions = (statement: (typeof matched)[number]) => (
       <div className="author-inspector-actions" role="group" aria-label={tr("Properties")}>
         {[
-          { label: "Move statement up", icon: <ArrowUp aria-hidden />, run: () => session.move(statement, -1) },
-          { label: "Move statement down", icon: <ArrowDown aria-hidden />, run: () => session.move(statement, 1) },
+          { label: "Move statement up", icon: <ArrowUp aria-hidden />, run: () => moveStatement(session, sceneId, statement.id, -1) },
+          { label: "Move statement down", icon: <ArrowDown aria-hidden />, run: () => moveStatement(session, sceneId, statement.id, 1) },
           {
             label: "Duplicate statement",
             icon: <Copy aria-hidden />,
-            run: () => session.insert(statement.node, statement.line),
+            run: () => {
+              const [copy] = duplicateNodes(session, sceneId, [statement.id]);
+              if (copy) selectCue(sceneId, copy);
+            },
           },
-          { label: "Delete statement", icon: <Trash2 aria-hidden />, run: () => session.remove(statement) },
+          { label: "Delete statement", icon: <Trash2 aria-hidden />, run: () => removeNodes(session, sceneId, [statement.id]) },
         ].map((action) => (
           <button
             key={action.label}
@@ -942,6 +933,7 @@ export function AuthoringSession({
       <AuthoringWorkspace
         model={model}
         bridge={bridge}
+        transport={session.transport}
         stage={<Preview session={session} surfaceOnly toolsMount={previewTools} onActionsChange={setPreviewActions} />}
         previewActions={previewActions}
         stageAspect={Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9}
@@ -1041,8 +1033,6 @@ export function AuthoringSession({
               scope={scope}
               groupSelection={groupedSelection}
               onSelectCue={selectCue}
-              pendingMediaCue={pendingMediaCue}
-              onMediaCueConsumed={consumeMediaCue}
               onImportFiles={() => timelineMediaInputRef.current?.click()}
               onServerAssets={onAssets}
               onOpenCommandPalette={() => insert(active.scene.id, state.authoringSelection?.cursor ?? null)}
@@ -1055,8 +1045,6 @@ export function AuthoringSession({
               session={session}
               groupSelection={groupedSelection}
               onSelectCue={selectCue}
-              pendingMediaCue={pendingMediaCue}
-              onMediaCueConsumed={consumeMediaCue}
               onImportFiles={() => timelineMediaInputRef.current?.click()}
               onServerAssets={onAssets}
               onOpenCommandPalette={() => insert(active.scene.id, state.authoringSelection?.cursor ?? null)}

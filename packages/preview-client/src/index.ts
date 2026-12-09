@@ -194,6 +194,7 @@ export class AltairPreviewClient {
         "runtime.load",
         "editor.sync-scene",
         "runtime.seek",
+        "stage.timeline-sample",
         "editor.run-scene",
         "editor.run-from",
         "editor.run-snippet",

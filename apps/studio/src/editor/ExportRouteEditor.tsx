@@ -113,7 +113,7 @@ export function ExportRouteEditor({
                           <label className="field">
                             <span>
                               {prompt.label}
-                              {index > 0 ? " · " + tr("Visit {{number}}", { number: index + 1 }) : ""}
+                              {index > 0 ? ", " + tr("Visit {{number}}", { number: index + 1 }) : ""}
                             </span>
                             {prompt.options ? (
                               <select

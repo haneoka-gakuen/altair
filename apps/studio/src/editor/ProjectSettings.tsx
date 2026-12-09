@@ -99,7 +99,7 @@ export function ProjectSettings({ session }: { session: EditorSession }) {
             </div>
             <button
               className="icon-button"
-              aria-label={`${tr("Make default")} · ${label(locale)}`}
+              aria-label={`${tr("Make default")}, ${label(locale)}`}
               disabled={locale === project.locales[0]}
               onClick={() => update([locale, ...project.locales.filter((value) => value !== locale)])}
             >
@@ -107,7 +107,7 @@ export function ProjectSettings({ session }: { session: EditorSession }) {
             </button>
             <button
               className="icon-button"
-              aria-label={`${tr("Remove language")} · ${label(locale)}`}
+              aria-label={`${tr("Remove language")}, ${label(locale)}`}
               disabled={project.locales.length === 1}
               onClick={() => update(project.locales.filter((value) => value !== locale))}
             >

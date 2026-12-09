@@ -71,7 +71,7 @@ export function RuntimeSettings() {
                     <input
                       type="file"
                       accept=".js,text/javascript,application/javascript"
-                      aria-label={`${tr("Import runtime")} · ${definition.label}`}
+                      aria-label={`${tr("Import runtime")}, ${definition.label}`}
                       disabled={busy}
                       onChange={(event) => {
                         const file = event.target.files?.[0];
@@ -83,7 +83,7 @@ export function RuntimeSettings() {
                   {installed && (
                     <button
                       className="icon-button"
-                      aria-label={`${tr("Remove runtime")} · ${definition.label}`}
+                      aria-label={`${tr("Remove runtime")}, ${definition.label}`}
                       disabled={busy}
                       onClick={() => void change(definition.id)}
                     >

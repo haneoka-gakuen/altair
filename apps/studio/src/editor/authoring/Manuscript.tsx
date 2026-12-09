@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -42,9 +43,9 @@ import {
   TimelineDivider,
   TimelineInspectorHost,
   TimelineWorkspaceContext,
-  type TimelineTransportState,
 } from "./DockPanel";
 import type { PreviewSurfaceActions } from "../Preview";
+import type { PreviewTransport } from "../model/transport";
 import "./studio.css";
 import "./workbench.css";
 
@@ -173,6 +174,8 @@ export interface StudioDestination {
 export interface AuthoringWorkspaceProps {
   model: StudioModel;
   bridge: StudioBridge;
+  /** The session's single playhead, shared by the timeline and the stage bar. */
+  transport: PreviewTransport;
   /** VegaThree preview in surface-only mode; fills the frame. */
   stage: ReactNode;
   /** Native width / height of the stage. */
@@ -315,13 +318,13 @@ export function AuthoringWorkspace(props: AuthoringWorkspaceProps) {
   const [timelineScope, setTimelineScope] = useState<"scene" | "selection" | null>(() =>
     props.sceneTimeline || props.timeline ? "scene" : null,
   );
-  const [timelineTransport, setTimelineTransport] = useState<TimelineTransportState | null>(null);
+  const transport = props.transport;
+  const clock = useSyncExternalStore(transport.subscribe, transport.getSnapshot);
   const [cueInspecting, setCueInspecting] = useState(false);
   const [inspectorHost, setInspectorHost] = useState<HTMLDivElement | null>(null);
   const [timelineHeight, setTimelineHeight] = useState(50);
   const timelineWorkspace = useMemo(
     () => ({
-      setTransport: setTimelineTransport,
       setCueInspecting,
       openInspector: () => {
         props.onClearAssetSelection?.();
@@ -425,9 +428,7 @@ export function AuthoringWorkspace(props: AuthoringWorkspaceProps) {
     }
   }, [byId]);
 
-  useEffect(() => {
-    if (current && !model.playback.playing) bridge.seek(scene.id, current);
-  }, [bridge, scene.id, current]);
+  // Selection is independent of time: choosing a line never moves the stage. Preview follows the playhead only.
   useEffect(() => {
     if (current)
       listRef.current
@@ -477,7 +478,6 @@ export function AuthoringWorkspace(props: AuthoringWorkspaceProps) {
   };
   const closeTimeline = () => {
     setTimelineScope(null);
-    setTimelineTransport(null);
     setCueInspecting(false);
   };
 
@@ -581,11 +581,9 @@ export function AuthoringWorkspace(props: AuthoringWorkspaceProps) {
     const row = target.closest<HTMLElement>("[data-line]");
     if (event.key === " " && !target.closest("button, a, summary")) {
       event.preventDefault();
-      if (model.playback.playing) bridge.stop();
-      else {
-        timelineTransport?.clearSample();
-        bridge.resume();
-      }
+      if (clock.target) transport.toggle();
+      else if (model.playback.playing) bridge.stop();
+      else bridge.resume();
     } else if (mod && event.key.toLowerCase() === "z") {
       event.preventDefault();
       if (event.shiftKey) bridge.redo();
@@ -776,20 +774,14 @@ export function AuthoringWorkspace(props: AuthoringWorkspaceProps) {
           </DropdownMenu.CheckboxItem>
           <DropdownMenu.Separator />
           <DropdownMenu.Item
-            disabled={!canPlayStage && !timelineTransport?.ready}
-            onSelect={() => {
-              if (timelineTransport) timelineTransport.seekStart();
-              else bridge.restart();
-            }}
+            disabled={!canPlayStage}
+            onSelect={() => bridge.restart()}
           >
             {t("Run from the beginning")}
           </DropdownMenu.Item>
           <DropdownMenu.Item
             disabled={!canPlayStage}
-            onSelect={() => {
-              timelineTransport?.clearSample();
-              play();
-            }}
+            onSelect={() => play()}
           >
             {t("Run from current statement")}
           </DropdownMenu.Item>
@@ -1431,7 +1423,7 @@ export function AuthoringWorkspace(props: AuthoringWorkspaceProps) {
             bridge.openScene(id);
           }}
           panelOpen={!panelCollapsed}
-          timelineTransport={timelineTransport}
+          transport={transport}
           onToggleCollapsed={() => setStageCollapsed((value) => !value)}
           onTogglePanel={() => {
             if (panelCollapsed) setPanelCollapsed(false);
@@ -1439,14 +1431,8 @@ export function AuthoringWorkspace(props: AuthoringWorkspaceProps) {
           }}
           onFullscreen={previewActions ? () => previewActions.fullscreen() : undefined}
           onPlay={play}
-          onResume={() => {
-            timelineTransport?.clearSample();
-            bridge.resume();
-          }}
-          onRestart={() => {
-            if (timelineTransport) timelineTransport.seekStart();
-            else bridge.restart();
-          }}
+          onResume={() => bridge.resume()}
+          onRestart={() => bridge.restart()}
           onSeek={(index) => {
             const line = scene.lines[index];
             if (line) bridge.seek(scene.id, line.id);

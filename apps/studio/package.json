@@ -45,8 +45,6 @@
     "react-i18next": "^17.0.15",
     "react-resizable-panels": "^4.12.4",
     "three": "0.184.0",
-    "vis-data": "^8.0.5",
-    "vis-timeline": "^8.5.4",
     "@haneoka/vega-plugin-composite": "workspace:*",
     "@haneoka/altair-ui-react": "workspace:*",
     "@haneoka/altair-plugin-models": "workspace:*",

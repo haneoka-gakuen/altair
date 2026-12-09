@@ -262,14 +262,14 @@ export function Preview({
     });
     const librarySources = new Map<string, ReturnType<EditorSession["prepareTimelineSampleSource"]>>();
     const stopSampler = session.registerTimelineSampler({
-      async sample(commandId, seconds, signal) {
+      async sample(commandId, seconds, signal, monitorAudio) {
         const current = session.getSnapshot();
         if (current.compilation !== compilation || audition.current?.getSnapshot().owned)
           throw new Error(tr("Preview is busy"));
         if (current.preview?.playing) await bridge.current.pause(signal);
         const compiledScene = snapshot.project!.scenes.find((scene) => scene.id === compilation.sceneId);
         if (compiledScene?.commands.some((command) => command.id === commandId)) {
-          await bridge.current.sampleTimeline(mappingFor(commandId, true).mapping.commandIndex, seconds, signal);
+          await bridge.current.sampleTimeline(mappingFor(commandId, true).mapping.commandIndex, seconds, signal, undefined, monitorAudio);
           return;
         }
         let library = librarySources.get(commandId);
@@ -280,7 +280,7 @@ export function Preview({
         }
         const { commandIndex, story } = await library;
         signal.throwIfAborted();
-        await bridge.current.sampleTimeline(commandIndex, seconds, signal, { id: commandId, story });
+        await bridge.current.sampleTimeline(commandIndex, seconds, signal, { id: commandId, story }, monitorAudio);
       },
       clear: () => bridge.current.clearTimelineSample(),
     });

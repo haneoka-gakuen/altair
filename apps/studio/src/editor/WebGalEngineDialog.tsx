@@ -208,10 +208,10 @@ export function WebGalEngineDialog({ session, exportMode = false }: { session: E
                 <li key={engine.key}>
                   <div>
                     <strong>
-                      {engine.manifest.name} · {engine.manifest.version}
+                      {engine.manifest.name}, {engine.manifest.version}
                     </strong>
                     <small>
-                      {tr("WebGAL {{version}} · {{size}} MB", {
+                      {tr("WebGAL {{version}}, {{size}} MB", {
                         version: engine.manifest.webgalVersion,
                         size: (engine.size / 1048576).toFixed(1),
                       })}
@@ -233,7 +233,7 @@ export function WebGalEngineDialog({ session, exportMode = false }: { session: E
                   </button>
                   <button
                     className="icon-button"
-                    aria-label={`${tr("Uninstall engine")} · ${engine.manifest.name} ${engine.manifest.version}`}
+                    aria-label={`${tr("Uninstall engine")}, ${engine.manifest.name} ${engine.manifest.version}`}
                     disabled={busy || active}
                     onClick={() =>
                       void run(async (signal) => {
@@ -309,7 +309,7 @@ export function WebGalEngineDialog({ session, exportMode = false }: { session: E
           {plan && (
             <section className="webgal-export-review" aria-label={tr("Export review")}>
               <p>
-                {tr("{{count}} files · engine {{version}}", { count: plan.files.length, version: plan.engine.version })}
+                {tr("{{count}} files, engine {{version}}", { count: plan.files.length, version: plan.engine.version })}
               </p>
               <ul className="webgal-export-diagnostics">
                 {plan.diagnostics

@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -13,7 +13,7 @@ import {
 } from "@haneoka/altair-ui-react";
 import { useStudioI18n } from "../i18n";
 import { timelineRangeKey } from "../timeline-transport";
-import type { TimelineTransportState } from "./DockPanel";
+import type { PreviewTransport } from "../model/transport";
 import type { CastRef } from "./Manuscript";
 
 export interface StageDockProps {
@@ -31,7 +31,8 @@ export interface StageDockProps {
   activeSceneId?: string;
   onSelectScene?(sceneId: string): void;
   panelOpen?: boolean;
-  timelineTransport?: TimelineTransportState | null;
+  /** The session's single playhead. When it is bound to a timeline, the bar edits time instead of statements. */
+  transport: PreviewTransport;
   onToggleCollapsed(): void;
   onTogglePanel?(): void;
   onFullscreen?(): void;
@@ -57,7 +58,7 @@ export function StageDock({
   activeSceneId,
   onSelectScene,
   panelOpen,
-  timelineTransport,
+  transport,
   onToggleCollapsed,
   onTogglePanel,
   onFullscreen,
@@ -68,7 +69,17 @@ export function StageDock({
   onStop,
 }: StageDockProps) {
   const { t } = useStudioI18n();
-  const hasTimelineTransport = Boolean(timelineTransport);
+  const clock = useSyncExternalStore(transport.subscribe, transport.getSnapshot);
+  const timeline = clock.target;
+  const hasTimelineTransport = Boolean(timeline);
+  const isPlaying = timeline ? clock.playing : playing;
+  const canToggle = timeline ? clock.ready || clock.playing : canPlay;
+  const keys = {
+    scrub: (seconds: number) => transport.seek(seconds),
+    stepFrame: (delta: -1 | 1, step?: number) => transport.step(delta, step),
+    seekStart: () => transport.seekStart(),
+    seekEnd: () => transport.seekEnd(),
+  };
   return (
     <section
       className={collapsed ? "author-stage is-collapsed" : "author-stage"}
@@ -142,46 +153,45 @@ export function StageDock({
         <button
           type="button"
           className="author-icon-button author-button--filled"
-          disabled={!canPlay}
-          aria-label={t(playing ? "Pause" : "Play")}
-          title={t(playing ? "Pause" : "Play")}
+          disabled={!canToggle}
+          aria-label={t(isPlaying ? "Pause" : "Play")}
+          title={t(isPlaying ? "Pause" : "Play")}
+          aria-keyshortcuts="Space"
           onClick={() => {
-            if (playing) onStop();
-            else {
-              timelineTransport?.clearSample();
-              onResume();
-            }
+            if (timeline) transport.toggle();
+            else if (playing) onStop();
+            else onResume();
           }}
         >
-          {playing ? <Pause aria-hidden /> : <Play aria-hidden />}
+          {isPlaying ? <Pause aria-hidden /> : <Play aria-hidden />}
         </button>
-        {timelineTransport ? (
+        {timeline ? (
           <>
             <button
               type="button"
               className="author-icon-button"
-              disabled={!timelineTransport.ready}
+              disabled={!clock.ready}
               aria-label={t("Previous frame")}
               title={t("Previous frame")}
-              onClick={(event) => timelineTransport.stepFrame(-1, event.shiftKey ? 1 : undefined)}
+              onClick={(event) => transport.step(-1, event.shiftKey ? 1 : undefined)}
             >
               <ChevronLeft aria-hidden />
             </button>
             <button
               type="button"
               className="author-icon-button"
-              disabled={!timelineTransport.ready}
+              disabled={!clock.ready}
               aria-label={t("Next frame")}
               title={t("Next frame")}
-              onClick={(event) => timelineTransport.stepFrame(1, event.shiftKey ? 1 : undefined)}
+              onClick={(event) => transport.step(1, event.shiftKey ? 1 : undefined)}
             >
               <ChevronRight aria-hidden />
             </button>
             <button
               type="button"
               className="author-icon-button author-stage-desktop-only"
-              disabled={!timelineTransport.ready}
-              onClick={() => timelineTransport.seekStart()}
+              disabled={!clock.ready}
+              onClick={() => transport.seekStart()}
               aria-label={t("Jump to start")}
               title={t("Jump to start")}
             >
@@ -191,10 +201,7 @@ export function StageDock({
               type="button"
               className="author-icon-button author-stage-desktop-only"
               disabled={!canPlay}
-              onClick={() => {
-                timelineTransport.clearSample();
-                onPlay();
-              }}
+              onClick={onPlay}
               aria-label={t("Run from current statement")}
               title={t("Run from current statement")}
               aria-keyshortcuts="Control+Enter Meta+Enter"
@@ -205,16 +212,16 @@ export function StageDock({
               <input
                 type="range"
                 min={0}
-                max={timelineTransport.duration}
+                max={timeline.duration}
                 step="any"
-                value={timelineTransport.seconds}
-                disabled={!timelineTransport.ready}
+                value={clock.seconds}
+                disabled={!clock.ready}
                 aria-label={t("Timeline playhead")}
-                onChange={(event) => timelineTransport.scrub(event.currentTarget.valueAsNumber)}
-                onKeyDown={(event) => timelineRangeKey(event, timelineTransport)}
+                onChange={(event) => transport.seek(event.currentTarget.valueAsNumber)}
+                onKeyDown={(event) => timelineRangeKey(event, keys)}
               />
               <output aria-live="off">
-                {timelineTransport.seconds.toFixed(2)} s / {timelineTransport.duration.toFixed(2)} s
+                {clock.seconds.toFixed(2)} s / {timeline.duration.toFixed(2)} s
               </output>
             </label>
           </>

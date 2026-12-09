@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type DragEvent } from "react";
+import { MEDIA_DRAG_TYPE } from "../timeline/TimelineTracks";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   Download,
@@ -23,6 +24,13 @@ import {
   type ProjectMediaFilter,
   type ProjectMediaItem,
 } from "./project-media";
+
+/** Media cards drag onto timeline tracks; the timeline resolves the id against the same project media list. */
+function dragMedia(event: DragEvent<HTMLElement>, item: ProjectMediaItem) {
+  event.dataTransfer.setData(MEDIA_DRAG_TYPE, item.id);
+  event.dataTransfer.setData("text/plain", item.label);
+  event.dataTransfer.effectAllowed = "copy";
+}
 
 const CATEGORIES: ReadonlyArray<{ id: ProjectMediaFilter; label: string }> = [
   { id: "all", label: "All" },
@@ -243,6 +251,8 @@ export function ProjectMediaDock({
                         className="author-media-card-main"
                         aria-pressed={selected}
                         title={item.subtitle}
+                        draggable
+                        onDragStart={(event) => dragMedia(event, item)}
                         onClick={() => onSelect(item)}
                         onDoubleClick={() => onInsert(item)}
                       >
@@ -283,6 +293,8 @@ export function ProjectMediaDock({
                         className="author-media-row-main"
                         aria-pressed={selected}
                         title={item.subtitle}
+                        draggable
+                        onDragStart={(event) => dragMedia(event, item)}
                         onClick={() => onSelect(item)}
                         onDoubleClick={() => onInsert(item)}
                       >

@@ -2,7 +2,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useEffectEvent,
   useId,
   useMemo,
   useRef,
@@ -17,7 +16,6 @@ import { presentationTargets } from "@haneoka/altair-plugin-vega-preview/project
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   createTimelineTimingContext,
-  cloneAltairNodeGroup,
   isTimelineReference,
   listReusableTimelines,
   resolveTimelineReference,
@@ -54,9 +52,6 @@ import {
   ZoomOut,
 } from "@haneoka/altair-ui-react";
 import { buildMediaAuthoredNode, collectProjectMedia, type ProjectMediaItem } from "./authoring/project-media";
-import { DataSet } from "vis-data";
-import { Timeline, type DataItem, type TimelineOptions } from "vis-timeline/peer";
-import "./timeline-vendor.css";
 import {
   parseAltairProjectDocument,
   parseAltairSceneDocument,
@@ -66,7 +61,6 @@ import {
   type JsonValue,
 } from "@haneoka/altair";
 import { CommandDataFields, NativeInspector } from "./NativeInspector";
-import { decodeStoryVideoAudio } from "@haneoka/vega/audio";
 import { MAX_STAGE_CLIP_VOLUME } from "@haneoka/vega-protocol";
 import {
   ClipGainFields,
@@ -75,7 +69,6 @@ import {
   TimelineCompositionFields,
 } from "./MediaAppearanceFields";
 import { AudioMixExport, isAudioClip, isMediaClip } from "./AudioMixExport";
-import { audioWaveformPath } from "./audio-waveform";
 import { isAudioFile } from "./AudioClipWaveform";
 import type { ProjectFile } from "./library";
 import {
@@ -94,7 +87,6 @@ import {
   cueLane,
   closeCueGap,
   gapBeforeCue,
-  rippleDeleteCue,
   appendTimelineCue,
   assignCueLane,
   clearCueDurationOverride,
@@ -106,7 +98,6 @@ import {
   isTimeline,
   linkTimelineCue,
   moveTimelineLane,
-  removeCue,
   removeTimelineLane,
   renameTimelineLane,
   timelineCues,
@@ -120,8 +111,36 @@ import {
   type TimelineCue,
   type TimelineTimingContext,
 } from "./timeline-model";
-import { timelineRangeKey, timelineScrubSeconds, timelineStepSeconds } from "./timeline-transport";
+import { timelineRangeKey } from "./timeline-transport";
 import { sceneSequenceEntryNodes, sceneSequenceTiming, type SceneSequenceTiming } from "./scene-sequence-timing";
+import {
+  bindClip,
+  duplicateNodes,
+  editNode,
+  editTimeline,
+  findNode,
+  insertGroup as insertCommandGroup,
+  insertNodes,
+  linkedClips,
+  moveClips,
+  removeNodes,
+  splitClips,
+  trimClip,
+  type ClipMove,
+  type EditMode,
+} from "./model/edit-commands";
+import {
+  actorKey,
+  actorOf,
+  boundDialogue,
+  castIds,
+  isDialogue,
+  isVoiceLike,
+  lipSyncOf,
+  withActor,
+  withLipSync,
+} from "./model/bindings";
+import { MEDIA_DRAG_TYPE, TimelineTracks, trackRows as layoutRows, type TimelineTracksApi } from "./timeline/TimelineTracks";
 import { tr, useStudioI18n } from "./i18n";
 import { downloadStudioFile } from "./studio-host";
 
@@ -496,31 +515,6 @@ function AdjustmentFields({
     </div>
   );
 }
-const escapedContent = (text: string) => {
-  const element = document.createElement("span");
-  element.textContent = text;
-  return element.innerHTML;
-};
-const cueContent = (label: string, path?: string): HTMLElement => {
-  const container = document.createElement("div");
-  container.textContent = label;
-  if (path) {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"),
-      line = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    svg.setAttribute("viewBox", "0 0 600 80");
-    svg.setAttribute("height", "28");
-    svg.setAttribute("width", "100%");
-    svg.setAttribute("preserveAspectRatio", "none");
-    svg.setAttribute("aria-hidden", "true");
-    line.setAttribute("d", path);
-    line.setAttribute("stroke", "currentColor");
-    line.setAttribute("stroke-width", "3");
-    svg.append(line);
-    container.append(svg);
-  }
-  return container;
-};
-
 interface TimelineMarker {
   id: string;
   timeSeconds: number;
@@ -552,343 +546,7 @@ function timelineMarkers(node: AltairAuthoredNode | undefined): TimelineMarker[]
     .sort((left, right) => left.timeSeconds - right.timeSeconds);
 }
 
-function CueChart({
-  cues,
-  nameOf,
-  lanes,
-  selected,
-  onSelect,
-  onMove,
-  fit,
-  locale,
-  files,
-  markers,
-  markerFocus,
-  onMarkerMove,
-  playhead,
-  onScrub,
-  onZoomApi,
-  onCueContextMenu,
-}: {
-  cues: readonly TimelineCue[];
-  nameOf(node: AltairAuthoredNode): string;
-  lanes: ReadonlyMap<string, string>;
-  selected: string;
-  onSelect: (id: string) => void;
-  onMove: (id: string, start: number, duration?: number) => void;
-  fit: number;
-  locale: string;
-  files: readonly ProjectFile[];
-  markers: readonly TimelineMarker[];
-  markerFocus?: { timeSeconds: number };
-  onMarkerMove(id: string, seconds: number): void;
-  playhead?: number;
-  onScrub(seconds: number): void;
-  onZoomApi?: (api: { zoomIn(): void; zoomOut(): void } | null) => void;
-  onCueContextMenu?: (id: string, point: { x: number; y: number }) => void;
-}) {
-  const [waveforms, setWaveforms] = useState<ReadonlyMap<string, string>>(new Map());
-  const waveformContent = useRef<ReadonlyMap<string, string>>(new Map());
-  const decoded = useRef(new Map<Blob, Promise<AudioBuffer | undefined>>());
-  useEffect(() => {
-    let active = true;
-    const clips = cues.filter(
-      (cue) =>
-        isAudioClip(cue.node) ||
-        (isMediaClip(cue.node) &&
-          cue.node.arguments.mediaKind === "video" &&
-          cue.node.arguments.audioEnabled !== false),
-    );
-    if (!clips.length) {
-      setWaveforms(new Map());
-      return;
-    }
-    void (async () => {
-      const paths = await Promise.all(
-        clips.map(async (cue) => {
-          const file = files.find((file) => file.path === cue.node.arguments.source);
-          if (!file) return [cue.node.id, ""] as const;
-          let buffer = decoded.current.get(file.blob);
-          if (!buffer) {
-            buffer = (async () => {
-              const context = new OfflineAudioContext(2, 1, 48000);
-              const bytes = await file.blob.arrayBuffer();
-              return isMediaClip(cue.node) || cue.node.arguments.sourceKind === "video"
-                ? decodeStoryVideoAudio(new Uint8Array(bytes), context)
-                : context.decodeAudioData(bytes);
-            })();
-            decoded.current.set(file.blob, buffer);
-            if (decoded.current.size > 8) decoded.current.delete(decoded.current.keys().next().value!);
-          }
-          const sound = await buffer;
-          return [cue.node.id, sound ? audioWaveformPath(sound, cue.node.arguments) : ""] as const;
-        }),
-      );
-      if (active) setWaveforms(new Map(paths));
-    })().catch(() => {
-      if (active) setWaveforms(new Map());
-    });
-    return () => {
-      active = false;
-    };
-  }, [cues, files]);
-  const mount = useRef<HTMLDivElement>(null),
-    timeline = useRef<Timeline>(undefined),
-    items = useRef(new DataSet<DataItem>());
-  const callbacks = useRef({ onSelect, onMove, onMarkerMove, onScrub, onZoomApi, onCueContextMenu });
-  useEffect(() => {
-    callbacks.current = { onSelect, onMove, onMarkerMove, onScrub, onZoomApi, onCueContextMenu };
-  }, [onSelect, onMove, onMarkerMove, onScrub, onZoomApi, onCueContextMenu]);
-  useEffect(() => {
-    const container = mount.current;
-    if (!container) return;
-    const options: TimelineOptions = {
-      height: "100%",
-      min: 0,
-      start: 0,
-      end: 5000,
-      zoomMin: 250,
-      zoomMax: 3600000,
-      showCurrentTime: false,
-      showMajorLabels: false,
-      stack: true,
-      multiselect: false,
-      selectable: true,
-      orientation: "top",
-      groupOrder: "order",
-      editable: {
-        add: false,
-        remove: false,
-        updateTime: true,
-        updateGroup: false,
-      },
-      snap: (date) => new Date(Math.max(0, Math.round(Number(date) / 10) * 10)),
-      template: (item) => cueContent(String(item.content ?? ""), waveformContent.current.get(String(item.id))),
-      format: {
-        minorLabels: (date) => `${(Number(date) / 1000).toLocaleString(locale, { maximumFractionDigits: 2 })} s`,
-      },
-      onMove: (item, done) => {
-        const original = items.current.get(item.id!);
-        if (!original || original.editable === false) {
-          done(null);
-          return;
-        }
-        const start = Number(item.start);
-        const previousLength = original?.end == null ? undefined : Number(original.end) - Number(original.start);
-        const length = item.end == null ? undefined : Number(item.end) - start;
-        done(null);
-        callbacks.current.onMove(
-          String(item.id),
-          Math.max(0, start / 1000),
-          length !== undefined && length !== previousLength ? Math.max(0, length / 1000) : undefined,
-        );
-      },
-    };
-    const view = new Timeline(container, items.current, [], options);
-    timeline.current = view;
-    callbacks.current.onZoomApi?.({
-      zoomIn: () => view.zoomIn(0.4, { animation: false }),
-      zoomOut: () => view.zoomOut(0.4, { animation: false }),
-    });
-    view.on("select", (event) =>
-      callbacks.current.onSelect(event.items[0] === undefined ? "" : String(event.items[0])),
-    );
-    view.on("timechanged", ({ id, time }: { id: string; time: Date }) => {
-      if (id.startsWith("marker:")) callbacks.current.onMarkerMove(id.slice(7), Number(time) / 1000);
-    });
-    view.on("timechange", ({ id, time }: { id: string; time: Date }) => {
-      if (id === "timeline-playhead") callbacks.current.onScrub(Number(time) / 1000);
-    });
-    view.on("click", (event: { what?: string | null; time?: Date }) => {
-      if ((event.what === "axis" || event.what === "background") && event.time)
-        callbacks.current.onScrub(Math.max(0, Number(event.time) / 1000));
-    });
-    view.on("contextmenu", (event: { item?: unknown; event?: MouseEvent }) => {
-      if (event.item == null || !event.event) return;
-      event.event.preventDefault();
-      const id = String(event.item);
-      callbacks.current.onSelect(id);
-      callbacks.current.onCueContextMenu?.(id, { x: event.event.clientX, y: event.event.clientY });
-    });
-    let scrubbing = false;
-    const timeAtClientX = (clientX: number) => {
-      const axis = container.querySelector(".vis-panel.vis-center") ?? container.querySelector(".vis-panel.vis-top");
-      if (!axis) return;
-      const rect = axis.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const win = view.getWindow();
-      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      const ms = win.start.getTime() + ratio * (win.end.getTime() - win.start.getTime());
-      callbacks.current.onScrub(Math.max(0, ms / 1000));
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.button !== 0) return;
-      container.focus({ preventScroll: true });
-      const target = event.target as Element | null;
-      if (!target || target.closest(".vis-custom-time") || !target.closest(".vis-panel.vis-top")) return;
-      scrubbing = true;
-      event.preventDefault();
-      event.stopPropagation();
-      try {
-        container.setPointerCapture(event.pointerId);
-      } catch {}
-      timeAtClientX(event.clientX);
-    };
-    const onPointerMove = (event: PointerEvent) => {
-      if (!scrubbing) return;
-      event.stopPropagation();
-      timeAtClientX(event.clientX);
-    };
-    const onPointerEnd = (event: PointerEvent) => {
-      if (!scrubbing) return;
-      scrubbing = false;
-      try {
-        if (container.hasPointerCapture(event.pointerId)) container.releasePointerCapture(event.pointerId);
-      } catch {}
-    };
-    container.addEventListener("pointerdown", onPointerDown, true);
-    container.addEventListener("pointermove", onPointerMove, true);
-    container.addEventListener("pointerup", onPointerEnd, true);
-    container.addEventListener("pointercancel", onPointerEnd, true);
-    const observer = new ResizeObserver(() => {
-      if (container.clientWidth > 0 && container.clientHeight > 0) view.redraw();
-    });
-    observer.observe(container);
-    return () => {
-      callbacks.current.onZoomApi?.(null);
-      observer.disconnect();
-      container.removeEventListener("pointerdown", onPointerDown, true);
-      container.removeEventListener("pointermove", onPointerMove, true);
-      container.removeEventListener("pointerup", onPointerEnd, true);
-      container.removeEventListener("pointercancel", onPointerEnd, true);
-      timeline.current = undefined;
-      view.destroy();
-    };
-  }, [locale]);
-  const hasPlayhead = playhead !== undefined;
-  useEffect(() => {
-    const view = timeline.current;
-    if (!view || !hasPlayhead) return;
-    view.addCustomTime(new Date(0), "timeline-playhead");
-    view.setCustomTimeTitle(tr("Timeline playhead"), "timeline-playhead");
-    return () => {
-      if (timeline.current === view) view.removeCustomTime("timeline-playhead");
-    };
-  }, [hasPlayhead, locale]);
-  useEffect(() => {
-    if (playhead !== undefined) timeline.current?.setCustomTime(new Date(playhead * 1000), "timeline-playhead");
-  }, [playhead, locale]);
-  useEffect(() => {
-    const ids = new Set(cues.map((cue) => cue.node.id));
-    waveformContent.current = waveforms;
-    const groups = new Map([...lanes].map(([id, name]) => ["lane:" + id, name]));
-    items.current.remove(items.current.getIds().filter((id) => !ids.has(String(id))));
-    items.current.update(
-      cues.map((cue): DataItem => {
-        const group = cueLane(cue, lanes);
-        groups.set(group.id, group.name);
-        return {
-          id: cue.node.id,
-          group: group.id,
-          content: nameOf(cue.node),
-          start: new Date(cue.atSeconds * 1000),
-          end: cue.durationSeconds > 0 ? new Date((cue.atSeconds + cue.durationSeconds) * 1000) : undefined,
-          type: cue.durationSeconds > 0 ? "range" : "box",
-          className: `timeline-cue ${cue.role}`,
-          editable: cue.trackLocked ? false : { updateTime: true, updateGroup: false, remove: false },
-        };
-      }),
-    );
-    timeline.current?.setGroups(
-      [...groups].map(([id, name], order) => ({
-        id,
-        order,
-        content: escapedContent(name),
-      })),
-    );
-  }, [cues, lanes, locale, nameOf, waveforms]);
-  useEffect(() => {
-    timeline.current?.setSelection(selected ? [selected] : []);
-  }, [selected]);
-  useEffect(() => {
-    const view = timeline.current;
-    if (!view) return;
-    for (const marker of markers) {
-      const key = `marker:${marker.id}`;
-      view.addCustomTime(new Date(marker.timeSeconds * 1000), key);
-      view.setCustomTimeTitle(marker.note || tr("Timeline marker"), key);
-    }
-    return () => {
-      if (timeline.current === view) for (const marker of markers) view.removeCustomTime(`marker:${marker.id}`);
-    };
-  }, [markers, locale]);
-  useEffect(() => {
-    if (markerFocus) timeline.current?.moveTo(markerFocus.timeSeconds * 1000, { animation: false });
-  }, [markerFocus]);
-  useEffect(() => {
-    const seconds = Math.max(
-      5,
-      ...markers.map((marker) => marker.timeSeconds),
-      ...cues.map((cue) => cue.atSeconds + cue.durationSeconds),
-    );
-    timeline.current?.setWindow(0, seconds * 1100, { animation: false });
-  }, [fit]);
-  return <div ref={mount} className="timeline-canvas" role="region" aria-label={tr("Cue timeline")} tabIndex={0} />;
-}
 
-function useTimelinePlayhead(
-  session: EditorSession,
-  timelineId: string | undefined,
-  compilation: unknown,
-  ready: boolean,
-  onError: (issue: string) => void,
-) {
-  const [position, setPosition] = useState<{ timelineId: string; seconds: number }>();
-  const lastPosition = useRef<{ timelineId: string; seconds: number }>(undefined);
-  const scope = useRef<{ controller: AbortController; pending?: number; running: boolean }>(undefined);
-  useEffect(() => {
-    const active = { controller: new AbortController(), running: false };
-    scope.current = active;
-    return () => {
-      active.controller.abort();
-      session.clearTimelineSample();
-    };
-  }, [session, timelineId]);
-  const request = useCallback(
-    (seconds: number) => {
-      const active = scope.current;
-      if (!timelineId || !active || active.controller.signal.aborted) return;
-      lastPosition.current = { timelineId, seconds };
-      setPosition(lastPosition.current);
-      active.pending = seconds;
-      if (active.running) return;
-      active.running = true;
-      void (async () => {
-        while (active.pending !== undefined && !active.controller.signal.aborted) {
-          const time = active.pending;
-          active.pending = undefined;
-          try {
-            await session.sampleTimeline(timelineId, time, active.controller.signal);
-            if (!active.controller.signal.aborted && active.pending === undefined) onError("");
-          } catch (error) {
-            if (!(error instanceof Error && error.name === "AbortError") && !active.controller.signal.aborted)
-              onError(tr(error instanceof Error ? error.message : String(error)));
-          }
-        }
-        active.running = false;
-      })();
-    },
-    [session, timelineId, onError],
-  );
-  useEffect(() => {
-    if (!ready || !compilation) return;
-    const selected = lastPosition.current;
-    if (!selected || selected.timelineId !== timelineId) return;
-    const frame = requestAnimationFrame(() => request(selected.seconds));
-    return () => cancelAnimationFrame(frame);
-  }, [compilation, ready, timelineId, request]);
-  return { seconds: position?.timelineId === timelineId ? (position?.seconds ?? 0) : 0, request };
-}
 
 function SceneSequence({
   session,
@@ -934,7 +592,7 @@ function SceneSequence({
     <ol className="timeline-scene-sequence" aria-label={tr("Scene")}>
       {statements.map((entry, index) => {
         const subtitle = [timingLabel(timing.get(entry.id)), nativeNodeExcerpt(entry.node, locale)]
-          .filter(Boolean).join(" · ");
+          .filter(Boolean).join(", ");
         return (
           <li key={entry.id}>
             <button
@@ -1029,8 +687,6 @@ export function TimelineEditor({
   scope,
   groupSelection,
   onSelectCue,
-  pendingMediaCue,
-  onMediaCueConsumed,
   onImportFiles,
   onServerAssets,
   onOpenCommandPalette,
@@ -1038,9 +694,8 @@ export function TimelineEditor({
   session: EditorSession;
   scope?: readonly string[];
   groupSelection?: readonly string[] | undefined;
-  onSelectCue?(sceneId: string, nodeId: string | null): void;
-  pendingMediaCue?: { sceneId: string; node: AltairAuthoredNode };
-  onMediaCueConsumed?(id: string): void;
+  /** Maps a cue selection onto the manuscript. `nodeIds` carries every selected cue, primary last. */
+  onSelectCue?(sceneId: string, nodeId: string | null, nodeIds?: readonly string[]): void;
   onImportFiles?(): void;
   onServerAssets?(): void;
   onOpenCommandPalette?(): void;
@@ -1060,7 +715,11 @@ export function TimelineEditor({
     [issue, setIssue] = useState(""),
     [scrubIssue, setScrubIssue] = useState(""),
     [busy, setBusy] = useState(false),
-    [zoomApi, setZoomApi] = useState<{ zoomIn(): void; zoomOut(): void } | null>(null),
+    [zoomApi, setZoomApi] = useState<TimelineTracksApi | null>(null),
+    [snapping, setSnapping] = useState(true),
+    [linkedSelection, setLinkedSelection] = useState(true),
+    [editMode, setEditMode] = useState<EditMode>("overwrite"),
+    [nested, setNested] = useState<readonly string[]>([]),
     [contextMenu, setContextMenu] = useState<{ cueId: string; x: number; y: number } | null>(null);
   useEffect(() => setContextMenu(null), [state.active]);
   const toolbarHost = useContext(TimelineToolbarHost);
@@ -1076,7 +735,6 @@ export function TimelineEditor({
   const mediaToInsert = (mediaSource ?? availableMedia[0]?.path ?? "").trim();
   const [activeTimeline, setActiveTimeline] = useState<{ sceneId: string; id: string; statement?: string }>();
   const [markerId, setMarkerId] = useState("");
-  const [markerFocus, setMarkerFocus] = useState<{ timeSeconds: number }>();
   const scene = useMemo(() => {
     try {
       return parseAltairSceneDocument(doc?.text ?? "");
@@ -1086,10 +744,10 @@ export function TimelineEditor({
   }, [doc?.text]);
   const sceneId = scene?.id;
   const selectionId = state.authoringSelection?.sceneId === sceneId ? state.authoringSelection?.nodeId : null;
-  const selectCue = useCallback((id: string) => {
+  const selectCue = useCallback((id: string, ids?: readonly string[]) => {
     if (!sceneId) return;
-    if (onSelectCue) onSelectCue(sceneId, id || null);
-    else if (id) session.setAuthoringSelection(sceneId, [id], id);
+    if (onSelectCue) onSelectCue(sceneId, id || null, ids);
+    else if (id) session.setAuthoringSelection(sceneId, [id], id, id, ids);
     else {
       const previous = session.getSnapshot().authoringSelection;
       if (previous?.sceneId === sceneId && previous.nodeId)
@@ -1121,19 +779,25 @@ export function TimelineEditor({
     activeTimeline && activeTimeline.sceneId === scene?.id && activeTimeline.statement === state.selectedNodeId
       ? timelines.find((node) => node.id === activeTimeline.id)
       : undefined;
-  const overview = !preferred && !scoped.length ? inferred : undefined;
+  // Nested editing: the deepest entered timeline that still exists in this scene.
+  const nestedPath = useMemo(() => {
+    const path: AltairAuthoredNode[] = [];
+    for (const id of nested) {
+      const node = scene && findNode(scene.nodes, id);
+      if (!node || !isTimeline(node)) break;
+      path.push(node);
+    }
+    return path;
+  }, [scene, nested]);
+  useEffect(() => setNested([]), [sceneId]);
+  const enteredTimeline = nestedPath.at(-1);
+  const overview = !enteredTimeline && !preferred && !scoped.length ? inferred : undefined;
   const ownsSelection = (node: AltairAuthoredNode): boolean =>
     node.id === selectionId || Boolean(node.children?.some(ownsSelection));
-  const current = preferred ?? (selectionId ? timelines.find(ownsSelection) : undefined)
+  const current = enteredTimeline ?? preferred ?? (selectionId ? timelines.find(ownsSelection) : undefined)
     ?? overview ?? timelines.find((node) => node.id === state.selectedNodeId) ?? timelines[0] ?? inferred;
   const viewTimeline = overview ?? current;
-  const playhead = useTimelinePlayhead(
-    session,
-    viewTimeline?.id,
-    state.compilation,
-    Boolean(!state.compiling && state.preview?.ready),
-    setScrubIssue,
-  );
+  const transport = useSyncExternalStore(session.transport.subscribe, session.transport.getSnapshot);
   const workspace = useMemo(() => {
     try {
       return readNativeWorkspace(state.documents);
@@ -1194,7 +858,6 @@ export function TimelineEditor({
     }
   }, [overview, timing]);
   const displayCues = sceneView?.cues ?? cues;
-  const chartSelection = displayCues.find((cue) => cue.node.id === selectionId)?.node.id ?? "";
   const scopeStart = sceneView?.roots.find((cue) => cue.node.id === current?.id)?.atSeconds ?? 0;
   const cue = cues.find((cue) => cue.node.id === selectionId);
   const selected = cue?.node.id ?? "";
@@ -1207,59 +870,29 @@ export function TimelineEditor({
     ),
   );
   const frameRate = Math.max(1, Number(timing.runtime?.targetFrameRate) || 30);
-  const scrub = useCallback(
-    (seconds: number) => {
-      if (!state.preview?.ready) return;
-      playhead.request(timelineScrubSeconds(seconds, scrubDuration, frameRate));
-    },
-    [state.preview?.ready, frameRate, scrubDuration, playhead.request],
-  );
-  const playheadSeconds = current && scrubDuration > 0 ? Math.min(playhead.seconds, scrubDuration) : 0;
-  const transportActionsRef = useRef({
-    scrub: (_seconds: number) => {},
-    stepFrame: (_delta: -1 | 1, _secondsStep?: number) => {},
-    seekStart: () => {},
-    seekEnd: () => {},
-    clearSample: () => {},
-  });
-  transportActionsRef.current = {
-    scrub,
-    stepFrame: (delta, secondsStep) => {
-      scrub(secondsStep === undefined
-        ? timelineStepSeconds(playheadSeconds, delta, frameRate)
-        : playheadSeconds + delta * secondsStep);
-    },
-    seekStart: () => scrub(0),
-    seekEnd: () => scrub(scrubDuration),
-    clearSample: () => session.clearTimelineSample(),
-  };
-  const setWorkspaceTransport = workspaceContext?.setTransport;
+  // The timeline on screen owns the session's single playhead. Selection never moves it.
   useEffect(() => {
-    if (!setWorkspaceTransport) return;
-    if (!viewTimeline || scrubDuration <= 0) {
-      setWorkspaceTransport(null);
-      return;
-    }
-    setWorkspaceTransport({
-      timelineId: viewTimeline.id,
-      seconds: playheadSeconds,
-      duration: scrubDuration,
-      frameRate,
-      ready: Boolean(state.preview?.ready),
-      scrub: (seconds) => transportActionsRef.current.scrub(seconds),
-      stepFrame: (delta, secondsStep) => transportActionsRef.current.stepFrame(delta, secondsStep),
-      seekStart: () => transportActionsRef.current.seekStart(),
-      seekEnd: () => transportActionsRef.current.seekEnd(),
-      clearSample: () => transportActionsRef.current.clearSample(),
-    });
-  }, [setWorkspaceTransport, viewTimeline?.id, playheadSeconds, scrubDuration, frameRate, state.preview?.ready]);
-  useEffect(() => () => setWorkspaceTransport?.(null), [setWorkspaceTransport]);
+    session.transport.bind(
+      sceneId && viewTimeline && scrubDuration > 0
+        ? { sceneId, timelineId: viewTimeline.id, duration: scrubDuration, frameRate }
+        : null,
+    );
+  }, [session, sceneId, viewTimeline?.id, scrubDuration, frameRate]);
+  useEffect(() => () => session.transport.bind(null), [session]);
+  const bound = transport.target?.timelineId === viewTimeline?.id;
+  const playheadSeconds = bound ? Math.min(transport.seconds, scrubDuration) : 0;
+  const scrub = useCallback((seconds: number) => session.transport.seek(seconds), [session]);
+  const transportActions = useMemo(() => ({
+    scrub,
+    stepFrame: (delta: -1 | 1, secondsStep?: number) => session.transport.step(delta, secondsStep),
+    seekStart: () => session.transport.seekStart(),
+    seekEnd: () => session.transport.seekEnd(),
+  }), [session, scrub]);
+  useEffect(() => setScrubIssue(transport.error), [transport.error]);
   const markers = useMemo(() => timelineMarkers(current), [current]);
   const chartMarkers = useMemo(() => scopeStart
     ? markers.map((marker) => ({ ...marker, timeSeconds: marker.timeSeconds + scopeStart }))
     : markers, [markers, scopeStart]);
-  const chartMarkerFocus = useMemo(() => markerFocus &&
-    ({ timeSeconds: markerFocus.timeSeconds + scopeStart }), [markerFocus, scopeStart]);
   const activeMarker = markers.find((marker) => marker.id === markerId) ?? markers[0];
   const reference = cue && isTimelineReference(cue.node) ? cue.node : undefined;
   const referencedSource = reference && sourceByKey.get(referenceKey(reference));
@@ -1301,6 +934,13 @@ export function TimelineEditor({
   }, [cues, timing, subtitleLane]);
   const lanes = useMemo(() => (current ? timelineLanes(current) : []), [current]);
   const laneNames = useMemo(() => new Map(lanes.map((lane) => [lane.id, lane.name])), [lanes]);
+  const rows = useMemo(
+    () => layoutRows(displayCues, laneNames, (id) => {
+      const mix = viewTimeline ? timelineTrackState(viewTimeline, id) : undefined;
+      return { locked: Boolean(mix?.locked), muted: Boolean(mix?.muted) };
+    }),
+    [displayCues, laneNames, viewTimeline, i18n.resolvedLanguage],
+  );
   const trackRows = useMemo(() => {
     const tracks = new Map<
       string,
@@ -1354,6 +994,9 @@ export function TimelineEditor({
   const anchor = cue?.anchor;
   const dialogueDuration = cue && durationField(cue.node)?.key === "advanceAfterSeconds";
   const minimumDuration = cue && (isMediaClip(cue.node) || isAdjustment(cue.node)) ? 0.001 : 0;
+  const castListId = useId();
+  const castOptions = useMemo(() => (scene ? castIds(scene.nodes) : []), [scene]);
+  const dialogueCues = useMemo(() => cues.filter((item) => isDialogue(item.node)), [cues]);
   const anchorTargets = useMemo(() => {
     const byId = new Map(cues.map((item) => [item.node.id, item]));
     return cues.filter((candidate) => {
@@ -1369,72 +1012,150 @@ export function TimelineEditor({
     () => collectProjectMedia(session, state.files, manifest ?? "", timing.locale ?? "und").filter((item) => !item.builtin),
     [session, state.files, manifest, timing.locale],
   );
-  const change = (update: (node: AltairAuthoredNode) => AltairAuthoredNode) => {
-    if (current)
-      try {
-        if (current === inferred) session.groupTimelineCommands(current.children!.map((node) => node.id), update);
-        else session.editNode(current.id, update);
-        setIssue("");
-        return true;
-      } catch (error) {
-        setIssue(error instanceof Error ? tr(error.message) : String(error));
-      }
-    return false;
-  };
+  /** Edits the timeline on screen through the command layer (one undo step, automatic timeline included). */
+  const change = (update: (node: AltairAuthoredNode) => AltairAuthoredNode) =>
+    Boolean(current && sceneId && run(() => editTimeline(session, sceneId, current.id, (node) => update(node))).ok);
+  /** Edits one clip's own fields through the command layer. */
+  const changeNode = (id: string, update: (node: AltairAuthoredNode) => AltairAuthoredNode) =>
+    Boolean(sceneId && run(() => editNode(session, sceneId, id, update)).ok);
   const snapMarkerTime = (seconds: number) => Math.round(Math.max(0, seconds) * frameRate) / frameRate;
   const saveMarkers = (update: (previous: TimelineMarker[]) => TimelineMarker[]) =>
     change((node) => ({
       ...node,
       arguments: { ...node.arguments, markers: update(timelineMarkers(node)).map((marker) => ({ ...marker })) },
     }));
-  const move = (id: string, start: number, duration?: number) =>
-    change((node) => updateCue(node, id, start, duration, undefined, timing));
-  const moveChartCue = (id: string, start: number, duration?: number) => {
+  /** Runs one document command and reports its failure inline. */
+  const run = <T,>(command: () => T): { ok: true; value: T } | { ok: false } => {
+    try {
+      const value = command();
+      setIssue("");
+      return { ok: true, value };
+    } catch (error) {
+      setIssue(error instanceof Error ? tr(error.message) : String(error));
+      return { ok: false };
+    }
+  };
+  /** The timeline that owns a displayed clip, and where that timeline starts on the displayed ruler. */
+  const clipOwner = (id: string): { timelineId: string; offset: number } | undefined => {
+    if (!viewTimeline) return undefined;
     const owner = sceneView?.owners.get(id);
-    if (!owner && (!sceneView || !allTimelines.length)) {
-      move(id, start, duration);
+    if (owner) return { timelineId: owner.timeline.id, offset: owner.start };
+    return { timelineId: viewTimeline.id, offset: 0 };
+  };
+  /** Groups displayed clip ids by owning timeline; the command still commits all groups as one undo step. */
+  const byOwner = (ids: readonly string[]) => {
+    const groups = new Map<string, { offset: number; ids: string[] }>();
+    for (const id of ids) {
+      const owner = clipOwner(id);
+      if (!owner) continue;
+      const group = groups.get(owner.timelineId) ?? { offset: owner.offset, ids: [] };
+      group.ids.push(id);
+      groups.set(owner.timelineId, group);
+    }
+    return groups;
+  };
+  /** With linked selection on, a drag carries every clip bound to the dragged ones. */
+  const dragGroup = useCallback(
+    (ids: readonly string[]) => (linkedSelection ? linkedClips(displayCues, ids) : [...ids]),
+    [linkedSelection, displayCues],
+  );
+  const selectedIds = useMemo(() => {
+    const selection = state.authoringSelection;
+    if (!selection || selection.sceneId !== sceneId) return [];
+    const ids = selection.nodeIds ?? (selection.nodeId ? [selection.nodeId] : []);
+    const shown = new Set(displayCues.map((entry) => entry.node.id));
+    return ids.filter((id) => shown.has(id));
+  }, [state.authoringSelection, sceneId, displayCues]);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const moveDisplayedClips = (moves: readonly ClipMove[]) => {
+    if (!sceneId) return;
+    const owned = moves.flatMap((entry) => {
+      const owner = clipOwner(entry.id);
+      return owner ? [{ ...entry, timelineId: owner.timelineId, seconds: entry.seconds - owner.offset }] : [];
+    });
+    run(() => moveClips(session, sceneId, owned, editMode));
+  };
+  const trimDisplayedClip = (id: string, edge: "start" | "end", seconds: number) => {
+    const owner = clipOwner(id);
+    if (sceneId && owner)
+      run(() => trimClip(session, sceneId, owner.timelineId, id, edge, seconds - owner.offset, editMode));
+  };
+  const splitAtPlayhead = () => {
+    if (!sceneId) return;
+    const ids = selectedIds.length
+      ? selectedIds
+      : displayCues
+          .filter((entry) => !entry.trackLocked && entry.atSeconds < playheadSeconds && playheadSeconds < entry.atSeconds + entry.durationSeconds)
+          .map((entry) => entry.node.id);
+    const targets = [...byOwner(linkedSelection ? linkedClips(displayCues, ids) : ids)].map(([timelineId, group]) => ({
+      timelineId,
+      ids: group.ids,
+      seconds: playheadSeconds - group.offset,
+    }));
+    const tails = run(() => splitClips(session, sceneId, targets));
+    if (tails.ok && tails.value.length) selectCue(tails.value.at(-1)!, tails.value);
+  };
+  const removeClip = (id: string, ripple: boolean) => {
+    if (sceneId && run(() => removeNodes(session, sceneId, [id], ripple)).ok && selectedSet.has(id))
+      selectCue("");
+  };
+  const removeSelected = (ripple: boolean) => {
+    if (!sceneId || !selectedIds.length) return;
+    if (displayCues.some((entry) => selectedSet.has(entry.node.id) && entry.trackLocked)) {
+      setIssue(tr("This track is locked"));
       return;
     }
-    try {
-      const offset = owner?.start ?? sceneView?.roots.find((cue) => cue.node.id === id)?.atSeconds ?? 0;
-      const update = (group: AltairAuthoredNode) =>
-        updateCue(group, id, Math.max(0, start - offset), duration, undefined, timing);
-      if (owner) session.editNode(owner.timeline.id, update);
-      else session.groupTimelineCommands([id], update);
-      setIssue("");
-    } catch (error) {
-      setIssue(error instanceof Error ? tr(error.message) : String(error));
+    if (run(() => removeNodes(session, sceneId, selectedIds, ripple)).ok) selectCue("");
+  };
+  const enterClip = (id: string) => {
+    const node = displayCues.find((entry) => entry.node.id === id)?.node;
+    if (!node) return;
+    if (isTimeline(node)) {
+      setNested((path) => [...nestedPath.map((entry) => entry.id), node.id].filter((value, index, all) => all.indexOf(value) === index));
+      setFit((value) => value + 1);
+      return;
     }
+    const source = isTimelineReference(node) ? sourceByKey.get(referenceKey(node)) : undefined;
+    if (source) void openSource(source).catch((error) => setIssue(String(error)));
   };
   const link = (next: TimelineCue["anchor"]) => change((node) => linkTimelineCue(node, selected, next, timing));
-  const insertCue = (child: AltairAuthoredNode) => {
-    if (!current) {
-      session.insert(appendTimelineCue(createTimeline(), child, timing));
-      const inserted = session.statements().find((statement) => statement.id === session.getSnapshot().selectedNodeId);
-      selectCue(inserted?.node.children?.[0]?.id ?? "");
-    } else {
-      const added = change((node) => {
-        const next = appendTimelineCue(node, child, timing, selected || undefined);
-        if (isTimelineReference(child)) validateReferences(next);
-        return next;
-      });
-      if (!added) return;
-      selectCue(child.id);
-    }
+  /**
+   * Inserts at the playhead on the timeline on screen. Without a timeline, the scene gets one around the new clip.
+   * Every insertion path in this editor (tray, media, drop) ends here.
+   */
+  const insertCue = (child: AltairAuthoredNode, at?: { seconds: number; row?: string }) => {
+    if (!sceneId) return;
+    const placed = run(() => {
+      if (!viewTimeline) {
+        insertNodes(session, { kind: "after", sceneId, after: state.selectedNodeId ?? null }, [
+          appendTimelineCue(createTimeline(), child, timing),
+        ]);
+        return;
+      }
+      const seconds = at?.seconds ?? playheadSeconds;
+      const owner = selectedIds.length === 1 && !at ? clipOwner(selectedIds[0]!) : undefined;
+      const timelineId = owner?.timelineId ?? (overview ? overview.id : current!.id);
+      const offset = owner?.offset ?? 0;
+      if (isTimelineReference(child) && current) validateReferences(appendTimelineCue(current, child, timing));
+      insertNodes(session, {
+        kind: "time",
+        sceneId,
+        timelineId,
+        seconds: Math.max(0, seconds - offset),
+        ...(at?.row ? { row: at.row } : {}),
+        mode: editMode,
+      }, [child]);
+    });
+    if (!placed.ok) return;
+    selectCue(child.id);
     setFit((value) => value + 1);
   };
-  const insertRequestedMedia = useEffectEvent(insertCue);
-  const lastMediaCue = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!pendingMediaCue || pendingMediaCue.node.id === lastMediaCue.current || !sceneId) return;
-    lastMediaCue.current = pendingMediaCue.node.id;
-    try {
-      if (pendingMediaCue.sceneId === sceneId) insertRequestedMedia(pendingMediaCue.node);
-    } catch (error) {
-      setIssue(error instanceof Error ? tr(error.message) : String(error));
-    }
-    onMediaCueConsumed?.(pendingMediaCue.node.id);
-  }, [onMediaCueConsumed, pendingMediaCue, sceneId]);
+  const dropMedia = (event: React.DragEvent<HTMLElement>, seconds: number, row: string | undefined) => {
+    const id = event.dataTransfer.getData(MEDIA_DRAG_TYPE);
+    const item = id ? projectMedia.find((entry) => entry.id === id) : undefined;
+    if (item) insertCue(buildMediaAuthoredNode(item), { seconds, ...(row ? { row } : {}) });
+    else if (event.dataTransfer.files.length) onImportFiles?.();
+  };
   const insertMediaClip = (kind: MediaKind, path: string) => {
     insertCue({
       id: crypto.randomUUID(),
@@ -1554,19 +1275,10 @@ export function TimelineEditor({
   };
   const insertMediaAsset = (item: ProjectMediaItem) => insertCue(buildMediaAuthoredNode(item));
   const duplicateCue = (targetCue: TimelineCue) => {
-    if (!current || !sceneId || targetCue.trackLocked) return;
-    let clonedId = "";
-    const added = change((node) => {
-      const clone = cloneAltairNodeGroup([targetCue.node], sceneId, sceneId)[0]!;
-      clonedId = clone.id;
-      const appended = appendTimelineCue(node, clone, timing, targetCue.node.id);
-      const laneId = typeof targetCue.track.laneId === "string" ? targetCue.track.laneId : undefined;
-      const next = laneId ? assignCueLane(appended, clone.id, laneId, timing) : appended;
-      if (isTimelineReference(clone)) validateReferences(next);
-      return next;
-    });
-    if (!added) return;
-    selectCue(clonedId);
+    if (!sceneId || targetCue.trackLocked) return;
+    const copies = run(() => duplicateNodes(session, sceneId, [targetCue.node.id]));
+    if (!copies.ok || !copies.value.length) return;
+    selectCue(copies.value.at(-1)!, copies.value);
     setFit((value) => value + 1);
   };
   const addMarkerAtPlayhead = () => {
@@ -1600,7 +1312,8 @@ export function TimelineEditor({
     setBusy(true);
     try {
       const group = await importTimelineScript(source);
-      session.insertGroup(group);
+      if (!sceneId) throw Error(tr("Open a target scene first"));
+      insertCommandGroup(session, sceneId, state.selectedNodeId ?? null, group);
       selectCue("");
       setShowImport(false);
       setSource("");
@@ -1614,7 +1327,11 @@ export function TimelineEditor({
   };
   const createNewTimeline = () => {
     if (!scene) return;
-    session.insert(createTimeline());
+    const created = run(() =>
+      insertNodes(session, { kind: "after", sceneId: scene.id, after: state.selectedNodeId ?? null }, [createTimeline()]),
+    );
+    if (!created.ok) return;
+    setNested([]);
     setActiveTimeline(undefined);
     selectCue("");
     setFit((value) => value + 1);
@@ -1647,32 +1364,50 @@ export function TimelineEditor({
       } else if (showOptions) {
         event.preventDefault();
         setShowOptions(false);
-      } else if (selected) {
+      } else if (selectedIds.length) {
         event.preventDefault();
         selectCue("");
+      } else if (nestedPath.length) {
+        event.preventDefault();
+        setNested(nestedPath.slice(0, -1).map((node) => node.id));
       }
       return;
     }
-    if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && current && scrubDuration > 0 && state.preview?.ready) {
+    if (event.key === " " && bound && !event.repeat) {
       event.preventDefault();
       event.stopPropagation();
-      const delta = event.key === "ArrowLeft" ? -1 : 1;
-      transportActionsRef.current.stepFrame(delta, event.shiftKey ? 1 : undefined);
+      session.transport.toggle();
       return;
     }
-    if ((event.key === "Home" || event.key === "End") && current && scrubDuration > 0 && state.preview?.ready) {
+    if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && bound && transport.ready) {
+      event.preventDefault();
+      event.stopPropagation();
+      transportActions.stepFrame(event.key === "ArrowLeft" ? -1 : 1, event.shiftKey ? 1 : undefined);
+      return;
+    }
+    if ((event.key === "Home" || event.key === "End") && bound && transport.ready) {
       event.preventDefault();
       scrub(event.key === "Home" ? 0 : scrubDuration);
       return;
     }
-    if ((event.key === "Delete" || event.key === "Backspace") && cue && !cue.trackLocked) {
+    if ((event.key === "Delete" || event.key === "Backspace") && selectedIds.length) {
       event.preventDefault();
-      if (
-        change((node) =>
-          event.shiftKey ? rippleDeleteCue(node, cue.node.id, timing) : removeCue(node, cue.node.id, timing),
-        )
-      )
-        selectCue("");
+      removeSelected(event.shiftKey);
+      return;
+    }
+    if (!event.repeat && event.key.toLowerCase() === "s" && bound) {
+      event.preventDefault();
+      splitAtPlayhead();
+      return;
+    }
+    if (!event.repeat && event.key.toLowerCase() === "n") {
+      event.preventDefault();
+      setSnapping((value) => !value);
+      return;
+    }
+    if (!event.repeat && event.key.toLowerCase() === "l") {
+      event.preventDefault();
+      setLinkedSelection((value) => !value);
       return;
     }
     if ((event.key === "+" || event.key === "=") && zoomApi) {
@@ -1703,6 +1438,7 @@ export function TimelineEditor({
     }),
   ];
   const switchScope = (id: string) => {
+    setNested([]);
     if (id === inferred?.id) {
       setActiveTimeline(undefined);
     } else if (scene) {
@@ -1743,8 +1479,65 @@ export function TimelineEditor({
         ) : (
           <span className="timeline-scope-name">{scopeLabel}</span>
         )}
+        {nestedPath.length > 0 && (
+          <nav className="timeline-breadcrumb" aria-label={tr("Nested timelines")}>
+            <button
+              type="button"
+              className="author-button"
+              title={tr("Back to parent timeline")}
+              onClick={() => setNested(nestedPath.slice(0, -1).map((node) => node.id))}
+            >
+              <ArrowUp aria-hidden />
+              <span>{tr("Back to parent timeline")}</span>
+            </button>
+            <span className="timeline-scope-name" aria-current="location">
+              {nestedPath.map((node) => nameOf(node)).join(" › ")}
+            </span>
+          </nav>
+        )}
       </div>
       <div className="timeline-edit-group" role="toolbar" aria-label={tr("Timeline")}>
+        <button
+          type="button"
+          className="author-button timeline-toggle"
+          aria-pressed={snapping}
+          title={`${tr("Snap")} (N)`}
+          onClick={() => setSnapping((value) => !value)}
+        >
+          {tr("Snap")}
+        </button>
+        <button
+          type="button"
+          className="author-button timeline-toggle"
+          aria-pressed={linkedSelection}
+          title={`${tr("Linked selection")} (L)`}
+          onClick={() => setLinkedSelection((value) => !value)}
+        >
+          {tr("Linked selection")}
+        </button>
+        <div className="timeline-mode" role="radiogroup" aria-label={tr("Edit mode")}>
+          {(["overwrite", "insert"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              role="radio"
+              className="author-button timeline-toggle"
+              aria-checked={editMode === mode}
+              onClick={() => setEditMode(mode)}
+            >
+              {tr(mode === "overwrite" ? "Overwrite" : "Insert")}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="author-button timeline-toggle"
+          title={`${tr("Split at playhead")} (S)`}
+          disabled={!bound || !displayCues.length}
+          onClick={splitAtPlayhead}
+        >
+          {tr("Split at playhead")}
+        </button>
         <button
           type="button"
           className="author-icon-button"
@@ -1760,10 +1553,8 @@ export function TimelineEditor({
           className="author-icon-button"
           aria-label={tr("Remove cue")}
           title={tr("Remove cue")}
-          disabled={!cue || cue.trackLocked}
-          onClick={() => {
-            if (cue && change((node) => removeCue(node, cue.node.id, timing))) selectCue("");
-          }}
+          disabled={!selectedIds.length}
+          onClick={() => removeSelected(false)}
         >
           <Trash2 aria-hidden />
         </button>
@@ -1795,7 +1586,7 @@ export function TimelineEditor({
               {displayCues.map((entry) => (
                 <DropdownMenu.Item key={entry.node.id} onSelect={() => selectCue(entry.node.id)}>
                   <span>
-                    {entry.atSeconds.toFixed(2)} s · {nameOf(entry.node)}
+                    {entry.atSeconds.toFixed(2)} s, {nameOf(entry.node)}
                   </span>
                   <span>
                     {[
@@ -1804,7 +1595,7 @@ export function TimelineEditor({
                       entry.playbackMuted && tr("Muted"),
                     ]
                       .filter(Boolean)
-                      .join(" · ")}
+                      .join(", ")}
                   </span>
                 </DropdownMenu.Item>
               ))}
@@ -1969,7 +1760,7 @@ export function TimelineEditor({
                           const value = markers.find((marker) => marker.id === event.currentTarget.value);
                           if (value) {
                             setMarkerId(value.id);
-                            setMarkerFocus({ timeSeconds: value.timeSeconds });
+                            scrub(value.timeSeconds + scopeStart);
                           }
                         }}
                       >
@@ -2015,7 +1806,7 @@ export function TimelineEditor({
                       <button
                         type="button"
                         className="secondary-button"
-                        onClick={() => setMarkerFocus({ timeSeconds: activeMarker.timeSeconds })}
+                        onClick={() => scrub(activeMarker.timeSeconds + scopeStart)}
                       >
                         {tr("Go to marker")}
                       </button>
@@ -2273,7 +2064,7 @@ export function TimelineEditor({
           </div>
           <div className="timeline-body">
             <div className="timeline-track-area">
-              {current && scrubDuration > 0 && (
+              {bound && !workspaceContext && (
                 <input
                   type="range"
                   className="timeline-playhead-sr"
@@ -2282,8 +2073,8 @@ export function TimelineEditor({
                   max={scrubDuration}
                   step="any"
                   value={playheadSeconds}
-                  onKeyDown={(event) => timelineRangeKey(event, transportActionsRef.current)}
-                  disabled={!state.preview?.ready}
+                  onKeyDown={(event) => timelineRangeKey(event, transportActions)}
+                  disabled={!transport.ready}
                   onChange={(event) => scrub(event.currentTarget.valueAsNumber)}
                 />
               )}
@@ -2301,9 +2092,29 @@ export function TimelineEditor({
                   }}
                 />
               ) : (
-                <CueChart
+                <TimelineTracks
+                  key={viewTimeline?.id ?? "empty"}
+                  cues={displayCues}
+                  rows={rows}
+                  nameOf={nameOf}
+                  selected={selectedSet}
+                  playhead={bound ? playheadSeconds : undefined}
+                  duration={scrubDuration}
+                  frameRate={frameRate}
                   markers={chartMarkers}
-                  markerFocus={chartMarkerFocus}
+                  snapping={snapping}
+                  locale={i18n.resolvedLanguage ?? "en"}
+                  files={state.files}
+                  fit={fit}
+                  onApi={setZoomApi}
+                  group={dragGroup}
+                  onSelect={(ids, primary) => selectCue(primary ?? "", ids)}
+                  onSeek={scrub}
+                  onMove={moveDisplayedClips}
+                  onTrim={trimDisplayedClip}
+                  onEnter={enterClip}
+                  onDrop={dropMedia}
+                  onContextMenu={(cueId, point) => setContextMenu({ cueId, ...point })}
                   onMarkerMove={(id, seconds) =>
                     saveMarkers((previous) =>
                       previous.map((marker) =>
@@ -2311,20 +2122,6 @@ export function TimelineEditor({
                       ),
                     )
                   }
-                  key={viewTimeline?.id ?? "empty"}
-                  cues={displayCues}
-                  nameOf={nameOf}
-                  lanes={laneNames}
-                  selected={chartSelection}
-                  onSelect={selectCue}
-                  onMove={moveChartCue}
-                  fit={fit}
-                  locale={i18n.resolvedLanguage ?? "en"}
-                  files={state.files}
-                  playhead={current && scrubDuration > 0 ? playheadSeconds : undefined}
-                  onScrub={scrub}
-                  onZoomApi={setZoomApi}
-                  onCueContextMenu={(cueId, point) => setContextMenu({ cueId, ...point })}
                 />
               )}
             </div>
@@ -2397,25 +2194,13 @@ export function TimelineEditor({
                     <DropdownMenu.Separator />
                     <DropdownMenu.Item
                       disabled={contextCue.trackLocked}
-                      onSelect={() => {
-                        if (
-                          change((node) => rippleDeleteCue(node, contextCue.node.id, timing)) &&
-                          selected === contextCue.node.id
-                        )
-                          selectCue("");
-                      }}
+                      onSelect={() => removeClip(contextCue.node.id, true)}
                     >
                       {tr("Ripple delete")}
                     </DropdownMenu.Item>
                     <DropdownMenu.Item
                       disabled={contextCue.trackLocked}
-                      onSelect={() => {
-                        if (
-                          change((node) => removeCue(node, contextCue.node.id, timing)) &&
-                          selected === contextCue.node.id
-                        )
-                          selectCue("");
-                      }}
+                      onSelect={() => removeClip(contextCue.node.id, false)}
                     >
                       {tr("Remove cue")}
                     </DropdownMenu.Item>
@@ -2460,8 +2245,10 @@ export function TimelineEditor({
                                       : child,
                                   ),
                                 });
-                                session.editArgument(reference.id, "timeline", timeline);
-                                setIssue("");
+                                changeNode(reference.id, (node) => ({
+                                  ...node,
+                                  arguments: { ...node.arguments, timeline },
+                                }));
                               } catch (error) {
                                 setIssue(error instanceof Error ? tr(error.message) : String(error));
                               }
@@ -2684,7 +2471,7 @@ export function TimelineEditor({
                                 )
                               )
                                 throw Error(tr("Enter a source character and an instance character for each binding."));
-                              session.editNode(reference.id, (node) => {
+                              changeNode(reference.id, (node) => {
                                 const { bindings: previous, ...args } = node.arguments;
                                 return {
                                   ...node,
@@ -2702,7 +2489,20 @@ export function TimelineEditor({
                         min={scopeStart}
                         step="0.01"
                         value={cue.atSeconds + scopeStart}
-                        onCommit={(value) => value >= scopeStart && move(cue.node.id, value - scopeStart)}
+                        onCommit={(value) =>
+                          value >= scopeStart && sceneId && current &&
+                          run(() =>
+                            moveClips(
+                              session,
+                              sceneId,
+                              (linkedSelection ? linkedClips(cues, [cue.node.id]) : [cue.node.id]).flatMap((id) => {
+                                const item = cues.find((entry) => entry.node.id === id);
+                                return item
+                                  ? [{ timelineId: current.id, id, seconds: item.atSeconds + value - scopeStart - cue.atSeconds }]
+                                  : [];
+                              }),
+                              editMode,
+                            ))}
                       />
                     </label>
                     <label>
@@ -2714,7 +2514,9 @@ export function TimelineEditor({
                         step={minimumDuration || 0.01}
                         disabled={!durationField(cue.node)}
                         value={cue.durationSeconds}
-                        onCommit={(value) => value >= minimumDuration && move(cue.node.id, cue.atSeconds, value)}
+                        onCommit={(value) =>
+                          value >= minimumDuration && sceneId && current &&
+                          run(() => trimClip(session, sceneId, current.id, cue.node.id, "end", cue.atSeconds + value, editMode))}
                       />
                     </label>
                     {dialogueDuration && !cue.estimated && (
@@ -2739,7 +2541,7 @@ export function TimelineEditor({
                       >
                         <option value="">
                           {tr("Automatic")}
-                          {cue.trackId.startsWith("lane:") ? "" : " · " + cueLane(cue, laneNames).name}
+                          {cue.trackId.startsWith("lane:") ? "" : ", " + cueLane(cue, laneNames).name}
                         </option>
                         {lanes.map((lane) => (
                           <option
@@ -2772,7 +2574,7 @@ export function TimelineEditor({
                         <option value="">{tr("None")}</option>
                         {anchorTargets.map((target) => (
                           <option key={target.node.id} value={target.node.id}>
-                            {target.atSeconds.toFixed(2)} s ·{" "}
+                            {target.atSeconds.toFixed(2)} s ,{" "}
                             {nativeNodeExcerpt(target.node, timing.locale ?? "und") || nameOf(target.node)}
                           </option>
                         ))}
@@ -2803,6 +2605,82 @@ export function TimelineEditor({
                         </label>
                       </>
                     )}
+                    {(actorKey(cue.node) || isDialogue(cue.node) || isVoiceLike(cue.node)) && (
+                      <fieldset className="timeline-bindings">
+                        <legend>{tr("Bindings")}</legend>
+                        <datalist id={castListId}>
+                          {castOptions.map((id) => (
+                            <option key={id} value={id} />
+                          ))}
+                        </datalist>
+                        {actorKey(cue.node) && (
+                          <label>
+                            {tr("Actor")}
+                            <input
+                              key={`${cue.node.id}:${actorOf(cue.node)}`}
+                              list={castListId}
+                              defaultValue={actorOf(cue.node)}
+                              disabled={cue.trackLocked}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter") event.currentTarget.blur();
+                              }}
+                              onBlur={(event) => {
+                                const actor = event.currentTarget.value.trim();
+                                if (actor && actor !== actorOf(cue.node))
+                                  changeNode(cue.node.id, (node) => withActor(node, actor));
+                              }}
+                            />
+                          </label>
+                        )}
+                        {isDialogue(cue.node) && (
+                          <>
+                            <fieldset className="timeline-binding-list">
+                              <legend>{tr("Lip sync")}</legend>
+                              {castOptions.map((id) => {
+                                const lipSync = lipSyncOf(cue.node);
+                                return (
+                                  <label key={id} className="timeline-binding-choice">
+                                    <input
+                                      type="checkbox"
+                                      checked={lipSync.ids.includes(id)}
+                                      disabled={cue.trackLocked}
+                                      onChange={(event) =>
+                                        changeNode(cue.node.id, (node) => {
+                                          const ids = lipSyncOf(node).ids.filter((item) => item !== id);
+                                          return withLipSync(node, event.target.checked ? [...ids, id] : ids);
+                                        })
+                                      }
+                                    />
+                                    {id}
+                                  </label>
+                                );
+                              })}
+                            </fieldset>
+                          </>
+                        )}
+                        {isVoiceLike(cue.node) && current && sceneId && (
+                          <label>
+                            {tr("Dialogue")}
+                            <select
+                              value={boundDialogue(cue, cues)?.node.id ?? ""}
+                              disabled={cue.trackLocked}
+                              onChange={(event) => {
+                                const target = event.target.value || null;
+                                if (!target && !boundDialogue(cue, cues)) return;
+                                run(() => bindClip(session, sceneId, current.id, cue.node.id, target));
+                              }}
+                            >
+                              <option value="">{tr("None")}</option>
+                              {dialogueCues.map((item) => (
+                                <option key={item.node.id} value={item.node.id}>
+                                  {item.atSeconds.toFixed(2)} s, {nameOf(item.node)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                      </fieldset>
+                    )}
                     <label>
                       {tr("Cue lifetime")}
                       <select
@@ -2826,10 +2704,7 @@ export function TimelineEditor({
                     </label>
                     <button
                       className="secondary-button"
-                      onClick={() => {
-                        change((node) => removeCue(node, cue.node.id, timing));
-                        selectCue("");
-                      }}
+                      onClick={() => removeClip(cue.node.id, false)}
                     >
                       <Trash2 size={14} />
                       {tr("Remove cue")}
@@ -2843,9 +2718,7 @@ export function TimelineEditor({
                     </button>
                     <button
                       className="secondary-button"
-                      onClick={() => {
-                        if (change((node) => rippleDeleteCue(node, cue.node.id, timing))) selectCue("");
-                      }}
+                      onClick={() => removeClip(cue.node.id, true)}
                     >
                       {tr("Ripple delete")}
                     </button>
@@ -2861,7 +2734,7 @@ export function TimelineEditor({
                       ),
                     )}
                     update={(patch) =>
-                      session.editNode(cue.node.id, (node) => ({ ...node, arguments: { ...node.arguments, ...patch } }))
+                      changeNode(cue.node.id, (node) => ({ ...node, arguments: { ...node.arguments, ...patch } }))
                     }
                     split={() => change((node) => splitTimelineMediaAudio(node, cue.node.id, timing))}
                     reconnect={() => change((node) => linkTimelineMediaAudio(node, cue.node.id, timing))}
@@ -2873,24 +2746,30 @@ export function TimelineEditor({
                     roots={scene.nodes}
                     files={state.files}
                     update={(key, value) => {
-                      if (value !== undefined) session.editArgument(cue.node.id, key, value);
-                      else
-                        session.editNode(cue.node.id, (node) => {
-                          const args = { ...node.arguments };
+                      changeNode(cue.node.id, (node) => {
+                        const args = { ...node.arguments };
+                        if (value !== undefined) args[key] = value;
+                        else {
                           delete args[key];
                           if (key === "maskSource") delete args.maskChannel;
-                          return { ...node, arguments: args };
-                        });
+                        }
+                        return { ...node, arguments: args };
+                      });
                     }}
                   />
                 ) : (
-                  !reference && <NativeInspector session={session} statement={selectedStatement} hideHeader hideTimedAdvance />
+                  !reference && <NativeInspector session={session} statement={selectedStatement} hideHeader hideTimedAdvance boundActorField={cue && actorKey(cue.node)} />
                 )}
                 {cue && isAudioClip(cue.node) && (
                   <div className="timeline-timing">
                     <ClipGainFields
                       args={cue.node.arguments}
-                      update={(value) => session.editArgument(cue.node.id, "gainAnimation", value)}
+                      update={(value) =>
+                        changeNode(cue.node.id, (node) => ({
+                          ...node,
+                          arguments: { ...node.arguments, gainAnimation: value },
+                        }))
+                      }
                     />
                   </div>
                 )}

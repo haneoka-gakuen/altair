@@ -94,7 +94,7 @@ const ja: StudioUiCatalog = {
   makeDefault: "既定にする",
   moveDown: "{locale} を下へ",
   moveUp: "{locale} を上へ",
-  noAssets: "プロジェクトフォルダーを開くと、画像・音声・動画などを参照できます。",
+  noAssets: "プロジェクトフォルダーを開くと、画像、音声、動画などを参照できます。",
   noLanguages: "プロジェクト言語はまだありません。",
   openProject: "プロジェクトを開く",
   preferredFonts: "優先フォント",

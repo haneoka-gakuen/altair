@@ -738,9 +738,9 @@ export function Workspace({ session, onHome, externalError, onClearError }: {
             state.error,
           ]
             .filter(Boolean)
-            .join(" · ")}
+            .join(", ")}
         >
-          {state.localFolder ? tr("Local folder") : tr("Browser storage")} ·{" "}
+          {state.localFolder ? tr("Local folder") : tr("Browser storage")},{" "}
           {state.saving || session.draftPending
             ? tr("Saving")
             : dirty && state.localFolder
@@ -1054,7 +1054,7 @@ export function Workspace({ session, onHome, externalError, onClearError }: {
                                   ? dialogue.arguments.targetTextNames
                                       .map((value) => readLocalizedText(value, authoringLocale))
                                       .filter(Boolean)
-                                      .join("・") ||
+                                      .join(", ") ||
                                     readLocalizedText(dialogue.arguments.targetName, authoringLocale) ||
                                     tr("Narration")
                                   : readLocalizedText(dialogue.arguments.targetTextNames, authoringLocale) ||

@@ -60,7 +60,7 @@ export function StudioPreviewPanel({
       <div className="preview-toolbar">
         <span>Vega runtime</span>
         <small aria-live="polite" role="status">
-          {status} · {sceneName}
+          {status}, {sceneName}
         </small>
         <button
           aria-label={t("openRuntime")}

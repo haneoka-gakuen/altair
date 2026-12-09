@@ -290,7 +290,7 @@ function ChoiceListField({ field, locale, onChange, onFocus, value }: FieldEdito
                 />
               </label>
               <label>
-                <span>Text · {locale}</span>
+                <span>Text, {locale}</span>
                 <input
                   aria-label={`${field.label} ${rowIndex + 1} text`}
                   onChange={(event) =>

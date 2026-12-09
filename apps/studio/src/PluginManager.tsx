@@ -262,7 +262,7 @@ export function PluginManager({ catalog, marketplace, project, onCatalogAdd, onP
               <span>
                 <b>{entry.name}</b>
                 <small>
-                  {entry.id} · {entry.version}
+                  {entry.id}, {entry.version}
                 </small>
               </span>
               {state ? (
@@ -348,7 +348,7 @@ export function PluginManager({ catalog, marketplace, project, onCatalogAdd, onP
                   selected.targets?.platforms?.length ? selected.targets.platforms.join("/") : "",
                 ]
                   .filter(Boolean)
-                  .join(" · ") || "Any"}
+                  .join(", ") || "Any"}
               </dd>
             </div>
           </dl>

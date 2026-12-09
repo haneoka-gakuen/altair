@@ -159,7 +159,7 @@ export function StoryboardEditor({
       node = authored.nodes[index];
     if (!node) return tr("Missing statement");
     const excerpt = nativeNodeExcerpt(node, locale);
-    return `${index + 1} · ${String(excerpt || nativeNodeLabel(node)).slice(0, 48)}`;
+    return `${index + 1}, ${String(excerpt || nativeNodeLabel(node)).slice(0, 48)}`;
   };
   const caption = (shot: StoryShot) => {
     const start = authored.nodes.findIndex((node) => node.id === shot.start),
@@ -170,7 +170,7 @@ export function StoryboardEditor({
         .flatMap(nativeDialogueNodes)
         .map((node) => readLocalizedText(node.arguments.text, locale))
         .find(Boolean) ?? nodes.map((node) => nativeNodeExcerpt(node, locale)).find(Boolean);
-    return `${start + 1}–${end + 1} · ${excerpt || label(shot.start)}`;
+    return `${start + 1}–${end + 1}, ${excerpt || label(shot.start)}`;
   };
   const { presentationBaked: _legacyBake, ...sceneExtensions } = authored.extensions ?? {};
   const scenePresentation = sceneExtensions["haneoka.presentation"];
@@ -748,7 +748,7 @@ export function StoryboardEditor({
                         <option value="">{tr("Automatic")}</option>
                         {shot.targetName && !actors.includes(shot.targetName) && (
                           <option value={shot.targetName}>
-                            {tr("Unbound")} · {shot.targetName}
+                            {tr("Unbound")}, {shot.targetName}
                           </option>
                         )}
                         {actors.map((actor) => (
@@ -849,7 +849,7 @@ export function StoryboardEditor({
         </ol>
       </fieldset>
       {captureError && <div role="alert">{captureError}</div>}
-      {issues.length > 0 && <div role="alert">{issues.map((issue) => tr(issue.message)).join(" · ")}</div>}
+      {issues.length > 0 && <div role="alert">{issues.map((issue) => tr(issue.message)).join(", ")}</div>}
     </section>
   );
 }

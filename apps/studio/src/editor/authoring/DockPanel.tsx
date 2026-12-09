@@ -2,21 +2,8 @@ import { createContext, useId, useRef, useState, type ReactNode } from "react";
 import { X } from "@haneoka/altair-ui-react";
 import { useStudioI18n } from "../i18n";
 
-export interface TimelineTransportState {
-  timelineId: string;
-  seconds: number;
-  duration: number;
-  frameRate: number;
-  ready: boolean;
-  scrub(seconds: number): void;
-  stepFrame(delta: -1 | 1, secondsStep?: number): void;
-  seekStart(): void;
-  seekEnd(): void;
-  clearSample(): void;
-}
-
+/** Layout hooks the timeline asks of its workspace. Playback state lives in the session transport, not here. */
 export interface TimelineWorkspaceContextValue {
-  setTransport(state: TimelineTransportState | null): void;
   setCueInspecting(value: boolean): void;
   openInspector(): void;
   closeInspector(): void;

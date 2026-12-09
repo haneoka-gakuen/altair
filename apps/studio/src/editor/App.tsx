@@ -638,7 +638,7 @@ export function EditorApp() {
                     <div className="project-meta">
                       <strong>{project.name}</strong>
                       <small>
-                        {new Date(project.updatedAt).toLocaleString(studioI18n.resolvedLanguage)} ·{" "}
+                        {new Date(project.updatedAt).toLocaleString(studioI18n.resolvedLanguage)},{" "}
                         {tr("{{count}} files", { count: project.files.length })}
                       </small>
                     </div>

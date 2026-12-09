@@ -526,62 +526,6 @@
     background: var(--md-sys-color-surface-container);
   }
 
-  /* Vis-timeline Altair M3E theming (light & dark compatible) */
-  .author-workbench .vis-panel.vis-top {
-    cursor: ew-resize;
-    touch-action: none;
-    background: var(--md-sys-color-surface-container);
-    border-block-end: 1px solid var(--md-sys-color-outline-variant);
-  }
-  .author-workbench .timeline-canvas .vis-timeline {
-    border: 0;
-    font-family: var(--app-font);
-    font-size: var(--md-sys-typescale-label-medium-size);
-  }
-  .author-workbench .timeline-canvas .vis-labelset .vis-label,
-  .author-workbench .timeline-canvas .vis-time-axis .vis-text {
-    color: var(--md-sys-color-on-surface-variant);
-  }
-  .author-workbench .timeline-canvas .vis-item {
-    background: var(--md-sys-color-secondary-container);
-    border: 1px solid var(--md-sys-color-outline-variant);
-    color: var(--md-sys-color-on-secondary-container);
-    border-radius: var(--md-sys-shape-corner-small);
-    font-size: var(--md-sys-typescale-label-medium-size);
-  }
-  .author-workbench .timeline-canvas .vis-item.lifetime {
-    border-inline-start: 3px solid var(--md-sys-color-primary);
-  }
-  .author-workbench .timeline-canvas .vis-item.event {
-    background: var(--md-sys-color-tertiary-container);
-    color: var(--md-sys-color-on-tertiary-container);
-    border: 1px dashed var(--md-sys-color-tertiary);
-  }
-  .author-workbench .timeline-canvas .vis-item.vis-selected {
-    background: var(--md-sys-color-primary-container);
-    color: var(--md-sys-color-on-primary-container);
-    border-color: var(--md-sys-color-primary);
-    box-shadow: 0 0 0 1px var(--md-sys-color-primary);
-  }
-  .author-workbench .timeline-canvas :is(.vis-panel, .vis-labelset .vis-label, .vis-time-axis .vis-grid) {
-    border-color: var(--md-sys-color-outline-variant);
-  }
-  .author-workbench .vis-custom-time.timeline-playhead {
-    width: 2px;
-    background: var(--md-sys-color-primary);
-    z-index: 3;
-  }
-  .author-workbench .vis-custom-time.timeline-playhead::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: -5px;
-    width: 12px;
-    height: 12px;
-    background: inherit;
-    clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 100%, 0 50%);
-  }
-
   .author-workbench .timeline-cue-inspector {
     border: 0;
     background: transparent;
@@ -1769,8 +1713,9 @@
     .author-timeline .timeline-edit-group {
       grid-column: 1 / -1;
       grid-row: 2;
-      display: grid;
-      grid-template-columns: repeat(6, minmax(48px, 1fr));
+      display: flex;
+      overflow-x: auto;
+      overscroll-behavior-inline: contain;
       gap: 0;
     }
     .author-timeline .timeline-edit-group > .timeline-zoom-direct,
@@ -1780,9 +1725,8 @@
     .author-timeline .timeline-edit-group > .timeline-zoom-menu {
       display: inline-flex;
     }
-    .author-timeline .timeline-edit-group > button {
+    .author-timeline .timeline-edit-group > .author-icon-button {
       inline-size: 48px;
-      justify-self: center;
     }
     .author-workbench .author-media-search .author-icon-button {
       inline-size: 40px;

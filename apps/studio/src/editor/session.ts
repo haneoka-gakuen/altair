@@ -7,12 +7,20 @@ import {
 } from "./export-route";
 import { DocumentHistory } from "./document-history";
 import { createTimelineTimingContext } from "@haneoka/altair/documents";
-import { createTimeline, inferredSceneTimeline, timelineNavigationCommand } from "./timeline-model";
+import { createTimeline, inferredSceneTimeline, isTimeline, timelineCues, timelineNavigationCommand } from "./timeline-model";
 import type { DocumentChange, EditorProposal, EditorAiDraft } from "./proposal";
 import { tr } from "./i18n";
 import { downloadStudioFile } from "./studio-host";
 import type { AnimationAudition, AnimationAuditionState } from "./animation-audition";
 import { PreviewResources } from "./PreviewResources";
+import { PreviewTransport } from "./model/transport";
+import {
+  editNode as editNodeCommand,
+  insertGroup as insertCommandGroup,
+  insertNodes,
+  moveStatement,
+  removeNodes,
+} from "./model/edit-commands";
 import { COMMAND_LIBRARY_PATH } from "./command-library";
 import { authoredError, validateAuthoredDocument } from "./validation";
 import type { StoryProject, StoryDiagnostic, AltairPluginHost, AltairEditorWorkspace } from "@haneoka/altair";
@@ -22,7 +30,6 @@ import {
   parseAltairSceneDocument,
   parseAltairProjectDocument,
   serializeAltairDocument,
-  cloneAltairNodeGroup,
   type AltairCommandGroup,
   type AltairAuthoredNode,
   type JsonValue,
@@ -134,7 +141,14 @@ export interface EditorSnapshot {
   readonly proposals?: readonly EditorProposal[];
   readonly previewProposalId?: string;
   readonly toolRequest?: { id: string; key: "assistant" | "storyboard" | "timeline"; generate?: boolean };
-  readonly authoringSelection?: { sceneId: string; lines: readonly string[]; cursor: string | null; nodeId: string | null };
+  readonly authoringSelection?: {
+    sceneId: string;
+    lines: readonly string[];
+    cursor: string | null;
+    nodeId: string | null;
+    /** Every selected node, primary last. Absent when only `nodeId` is selected. */
+    nodeIds?: readonly string[];
+  };
 }
 const isScene = nativeScenePath;
 const isText = (path: string) =>
@@ -209,8 +223,15 @@ export class EditorSession {
     lines: readonly string[],
     cursor: string | null = null,
     nodeId: string | null = cursor,
+    nodeIds?: readonly string[],
   ): void {
-    const selection = { sceneId, lines: [...lines], cursor, nodeId };
+    const selection = {
+      sceneId,
+      lines: [...lines],
+      cursor,
+      nodeId,
+      ...(nodeIds && nodeIds.length > 1 ? { nodeIds: [...nodeIds] } : {}),
+    };
     if (JSON.stringify(selection) !== JSON.stringify(this.state.authoringSelection))
       this.publish({ authoringSelection: selection });
   }
@@ -261,7 +282,7 @@ export class EditorSession {
     return this.frameCapture(commandId, signal, after);
   }
   private timelineSampler?: {
-    sample(id: string, seconds: number, signal: AbortSignal): Promise<void>;
+    sample(id: string, seconds: number, signal: AbortSignal, monitorAudio: boolean): Promise<void>;
     clear(): Promise<void>;
   };
   registerTimelineSampler(sampler: NonNullable<EditorSession["timelineSampler"]>): () => void {
@@ -270,9 +291,9 @@ export class EditorSession {
       if (this.timelineSampler === sampler) this.timelineSampler = undefined;
     };
   }
-  sampleTimeline(id: string, seconds: number, signal: AbortSignal): Promise<void> {
+  sampleTimeline(id: string, seconds: number, signal: AbortSignal, monitorAudio = false): Promise<void> {
     return (
-      this.timelineSampler?.sample(id, seconds, signal) ??
+      this.timelineSampler?.sample(id, seconds, signal, monitorAudio) ??
       Promise.reject(new Error(tr("Timeline preview is unavailable")))
     );
   }
@@ -288,10 +309,27 @@ export class EditorSession {
     if (!this.editorHost || !scene) throw new Error(tr("Select a timeline to preview"));
     const inferred = inferredSceneTimeline(scene);
     const definition = scene.nodes.find((node) => node.id === nodeId && node.arguments.libraryOnly === true);
-    if (!definition && inferred?.id !== nodeId) throw new Error(tr("Select a timeline to preview"));
+    const source = definition ?? inferred;
+    if (!source || source.id !== nodeId) throw new Error(tr("Select a timeline to preview"));
+    const timing = createTimelineTimingContext(workspace);
+    // The sample clock follows the displayed positions. Nested groups must retain
+    // their execution signals until their children finish, even on parallel tracks.
+    const sampleGroup = (node: AltairAuthoredNode): AltairAuthoredNode => {
+      if (!isTimeline(node)) return node;
+      const tracks = timelineCues(node, timing).map(({ track, atSeconds }) => {
+        const { anchor: _anchor, followPrevious: _follow, ...fields } = track;
+        return { ...fields, atSeconds };
+      });
+      return {
+        ...node,
+        arguments: { ...node.arguments, tracks, inferredSequence: false, waitForCompletion: true },
+        children: node.children?.map(sampleGroup),
+      };
+    };
+    const sampled = sampleGroup({ ...source, arguments: { ...source.arguments, libraryOnly: false } });
     const nodes = definition
-      ? scene.nodes.map((node) => node === definition ? { ...node, arguments: { ...node.arguments, libraryOnly: false } } : node)
-      : [inferred!, ...scene.nodes.slice(inferred!.children!.length)];
+      ? scene.nodes.map((node) => node === definition ? sampled : node)
+      : [sampled, ...scene.nodes.slice(source.children?.length ?? 0)];
     const project = this.editorHost.compileDocuments({
       ...workspace,
       scenes: workspace.scenes.map((row) => row === scene ? { ...row, nodes } : row),
@@ -348,6 +386,7 @@ export class EditorSession {
   private readonly urls = new Map<string, string>();
   private readonly previewResources: PreviewResources;
   readonly projectHistory: ProjectHistory;
+  readonly transport: PreviewTransport;
   get resourcePlugin() {
     return this.previewResources.plugin;
   }
@@ -449,6 +488,7 @@ export class EditorSession {
       localFolder: workspace?.directory?.name,
     };
     this.persistedDraftVersion = this.state.contentVersion;
+    this.transport = new PreviewTransport(this);
   }
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => {
@@ -832,51 +872,73 @@ export class EditorSession {
       : undefined;
   }
   editArgument(id: string, key: string, value: JsonValue, path = this.state.active) {
-    const document = this.document(path);
-    if (!document) return;
-    this.update(
-      path,
-      updateNativeNode(
-        document.text,
-        id,
-        (node) => ({ ...node, arguments: { ...node.arguments, [key]: value } }),
-        this.timelineTiming(),
-      ),
-    );
+    this.editNodeIn(path, id, (node) => ({ ...node, arguments: { ...node.arguments, [key]: value } }));
   }
   editNode(id: string, update: (node: AltairAuthoredNode) => AltairAuthoredNode) {
-    const doc = this.document();
-    if (doc) this.update(doc.path, updateNativeNode(doc.text, id, update, this.timelineTiming()));
+    this.editNodeIn(this.state.active, id, update);
+  }
+  /** Field edits from every inspector. Scene nodes go through the edit command layer like every other edit. */
+  private editNodeIn(path: string, id: string, update: (node: AltairAuthoredNode) => AltairAuthoredNode) {
+    const document = this.document(path);
+    if (!document) return;
+    if (!isScene(path)) {
+      this.update(path, updateNativeNode(document.text, id, update, this.timelineTiming()));
+      return;
+    }
+    if (this.state.nativeImportRecovery) {
+      this.publish({ error: tr("Review the unfinished native import before saving this project.") });
+      return;
+    }
+    editNodeCommand(this, parseAltairSceneDocument(document.text).id, id, update);
   }
   insert(value: AltairAuthoredNode | string, afterLine = this.state.line) {
     const doc = this.document();
-    if (!doc) return;
-    const scene = parseAltairSceneDocument(doc.text),
-      statement = [...this.statements()].reverse().find((node) => node.line <= afterLine),
-      index = scene.nodes.findIndex((node) => node.id === statement?.id);
+    if (!doc || !isScene(doc.path)) return;
+    const sceneId = parseAltairSceneDocument(doc.text).id,
+      statement = [...this.statements()].reverse().find((node) => node.line <= afterLine);
     const node = typeof value === "string" ? (parseAuthoredText(value) as unknown as AltairAuthoredNode) : value;
     let inserted: AltairAuthoredNode;
     try {
-      inserted = copyNativeNode(
-        { ...node, extensions: { ...node.extensions, "haneoka.authoring.explicit": true } },
-        scene.id,
-      );
+      inserted = copyNativeNode(node, sceneId);
     } catch (error) {
       this.publish({
         error: error instanceof Error ? error.message : String(error),
       });
       return;
     }
-    const nodes = [...scene.nodes];
-    nodes.splice(index + 1, 0, inserted);
-    const text = serializeAltairDocument({ ...scene, nodes }, doc.text);
-    this.update(doc.path, text);
-    this.select(nativeStatements(text).find((node) => node.id === inserted.id)!.line);
+    insertNodes(this, { kind: "after", sceneId, after: statement?.id ?? null }, [inserted]);
+    this.selectStatement(inserted.id);
+  }
+  /** Moves the statement cursor to a root statement of the active scene without touching the playhead. */
+  selectStatement(id: string) {
+    const line = this.statements().find((node) => node.id === id)?.line;
+    if (line !== undefined) this.select(line);
   }
   groupTimelineCommands(ids: readonly string[], edit?: (timeline: AltairAuthoredNode) => AltairAuthoredNode): void {
     const page = this.document();
     if (!page || !isScene(page.path)) throw Error(tr("Open a target scene first"));
-    const scene = parseAltairSceneDocument(page.text);
+    const { text, group, children, sceneId } = this.planTimelineGroup(page.text, ids, edit);
+    const selection = this.state.authoringSelection;
+    this.updateDocuments([{ path: page.path, before: page.text, after: text }]);
+    const statement = this.statements().find((item) => item.id === group.id);
+    if (statement) this.select(statement.line);
+    if (edit && selection?.sceneId === sceneId) {
+      this.setAuthoringSelection(sceneId, selection.lines, selection.cursor, selection.nodeId, selection.nodeIds);
+    } else {
+      const cursor = children.flatMap(nativeDialogueNodes)[0]?.id ?? group.id;
+      this.setAuthoringSelection(sceneId, [cursor], cursor);
+    }
+  }
+  /**
+   * Wraps consecutive root statements of a scene text in a timeline without committing anything. Edit commands use
+   * this to materialise a scene's automatic timeline inside a larger, single-undo change.
+   */
+  planTimelineGroup(
+    sceneText: string,
+    ids: readonly string[],
+    edit?: (timeline: AltairAuthoredNode) => AltairAuthoredNode,
+  ): { text: string; group: AltairAuthoredNode; children: AltairAuthoredNode[]; sceneId: string } {
+    const scene = parseAltairSceneDocument(sceneText);
     const selected = new Set(ids);
     const index = scene.nodes.findIndex((node) => selected.has(node.id));
     const children = scene.nodes.slice(index, index + selected.size);
@@ -919,79 +981,29 @@ export class EditorSession {
       throw Error(tr("Selection contains a branch destination or a referenced timeline"));
     const inferred = createTimeline(children, true);
     const group = edit ? edit(inferred) : inferred;
-    const selection = this.state.authoringSelection;
     const nodes = [...scene.nodes];
     nodes.splice(index, children.length, { ...group, extensions: { "haneoka.authoring.explicit": true } });
-    const text = serializeAltairDocument({ ...scene, nodes }, page.text);
-    this.updateDocuments([{ path: page.path, before: page.text, after: text }]);
-    const statement = this.statements().find((item) => item.id === group.id);
-    if (statement) this.select(statement.line);
-    if (edit && selection?.sceneId === scene.id) {
-      this.setAuthoringSelection(scene.id, selection.lines, selection.cursor, selection.nodeId);
-    } else {
-      const cursor = children.flatMap(nativeDialogueNodes)[0]?.id ?? group.id;
-      this.setAuthoringSelection(scene.id, [cursor], cursor);
-    }
+    return { text: serializeAltairDocument({ ...scene, nodes }, sceneText), group, children, sceneId: scene.id };
   }
   insertGroup(group: AltairCommandGroup, afterLine = this.state.line): void {
     const doc = this.document(),
       manifest = this.document(NATIVE_PROJECT_PATH);
     if (!doc || !isScene(doc.path) || !manifest) throw new Error(tr("Open a target scene first"));
-    const scene = parseAltairSceneDocument(doc.text),
-      project = parseAltairProjectDocument(manifest.text);
-    const plugins = [...project.plugins];
-    for (const required of group.plugins) {
-      const existing = plugins.find((plugin) => plugin.id === required.id);
-      if (existing && existing.version !== required.version)
-        throw new Error(
-          tr("Plugin versions differ: {{p0}} ({{p1}} / {{p2}})", {
-            p0: required.id,
-            p1: existing.version,
-            p2: required.version,
-          }),
-        );
-      if (!existing) plugins.push(required);
-    }
-    const inserted = cloneAltairNodeGroup(group.nodes, group.sourceSceneId, scene.id).map((node) => ({
-      ...node,
-      extensions: { ...node.extensions, "haneoka.authoring.explicit": true },
-    }));
+    const sceneId = parseAltairSceneDocument(doc.text).id;
     const statement = [...this.statements()].reverse().find((node) => node.line <= afterLine);
-    const index = scene.nodes.findIndex((node) => node.id === statement?.id);
-    const nodes = [...scene.nodes];
-    nodes.splice(index + 1, 0, ...inserted);
-    if (plugins.length !== project.plugins.length)
-      this.update(manifest.path, serializeAltairDocument({ ...project, plugins }, manifest.text));
-    const text = serializeAltairDocument({ ...scene, nodes }, doc.text);
-    this.update(doc.path, text);
-    this.select(nativeStatements(text).find((node) => node.id === inserted[0]?.id)?.line ?? afterLine);
+    const [first] = insertCommandGroup(this, sceneId, statement?.id ?? null, group);
+    if (first) this.selectStatement(first);
   }
   remove(statement: EditorStatement) {
     const doc = this.document();
-    if (!doc) return;
-    const scene = parseAltairSceneDocument(doc.text);
-    this.update(
-      doc.path,
-      serializeAltairDocument(
-        {
-          ...scene,
-          nodes: scene.nodes.filter((node) => node.id !== statement.id),
-        },
-        doc.text,
-      ),
-    );
+    if (!doc || !isScene(doc.path)) return;
+    removeNodes(this, parseAltairSceneDocument(doc.text).id, [statement.id]);
   }
   move(statement: EditorStatement, direction: -1 | 1) {
     const doc = this.document();
-    if (!doc) return;
-    const scene = parseAltairSceneDocument(doc.text),
-      nodes = [...scene.nodes],
-      index = nodes.findIndex((node) => node.id === statement.id);
-    if (index < 0 || !nodes[index + direction]) return;
-    [nodes[index], nodes[index + direction]] = [nodes[index + direction]!, nodes[index]!];
-    const text = serializeAltairDocument({ ...scene, nodes }, doc.text);
-    this.update(doc.path, text);
-    this.select(nativeStatements(text).find((node) => node.id === statement.id)!.line);
+    if (!doc || !isScene(doc.path)) return;
+    moveStatement(this, parseAltairSceneDocument(doc.text).id, statement.id, direction);
+    this.selectStatement(statement.id);
   }
   async addScene(name: string) {
     const scene = newNativeScene(name),
@@ -2648,6 +2660,7 @@ export class EditorSession {
     await this.workspace?.dispose();
     this.authoringController.abort();
     await this.authoring?.then((plugins) => plugins.dispose()).catch(() => undefined);
+    this.transport.dispose();
     this.histories.dispose();
     this.previewResources.dispose();
     for (const url of this.urls.values()) URL.revokeObjectURL(url);

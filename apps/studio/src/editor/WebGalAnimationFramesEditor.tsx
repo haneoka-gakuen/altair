@@ -481,7 +481,7 @@ export function WebGalAnimationFramesEditor({ session, nodeId }: { session: Edit
                 >
                   <span>{tr("Frame {{number}}", { number: index + 1 })}</span>
                   <small>
-                    {tr("{{duration}} ms · ends at {{end}} ms", {
+                    {tr("{{duration}} ms, ends at {{end}} ms", {
                       duration: timeline[index]!.durationMs,
                       end: timeline[index]!.endMs,
                     })}

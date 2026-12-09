@@ -529,7 +529,7 @@ export function FlowView({ graph, selectedNodeId, selectedSceneId, onSelectNode,
           <span>Selected node</span>
           <b>{selected?.label || "None"}</b>
           <small>
-            {selected?.sceneName || "Project"} · {selected?.kind}
+            {selected?.sceneName || "Project"}, {selected?.kind}
           </small>
         </div>
         <div>
@@ -547,7 +547,7 @@ export function FlowView({ graph, selectedNodeId, selectedSceneId, onSelectNode,
         <div>
           <span>Graph diagnostics</span>
           <b className={graph.diagnostics.some(({ severity }) => severity === "error") ? "bad" : ""}>
-            {graph.diagnostics.filter(({ severity }) => severity === "error").length} errors ·{" "}
+            {graph.diagnostics.filter(({ severity }) => severity === "error").length} errors ,{" "}
             {graph.diagnostics.filter(({ severity }) => severity === "warning").length} warnings
           </b>
         </div>

@@ -262,9 +262,10 @@ export class StudioPreviewBridge {
     seconds: number,
     signal?: AbortSignal,
     source?: { id: string; story: VegaJsonValue },
+    monitorAudio = false,
   ): Promise<void> {
     const response = await this.request(
-      { name: "stage.timeline-sample", commandIndex, seconds, ...(source ? { source } : {}) },
+      { name: "stage.timeline-sample", commandIndex, seconds, ...(source ? { source } : {}), ...(monitorAudio ? { monitorAudio } : {}) },
       signal,
     );
     if (response.status === "superseded") throw new DOMException("Timeline sample superseded", "AbortError");

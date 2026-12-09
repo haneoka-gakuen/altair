@@ -1481,35 +1481,6 @@ a {
   margin-inline-start: auto;
   color: var(--md-sys-color-on-surface-variant);
 }
-.timeline-canvas .vis-timeline {
-  border: 0;
-  font:
-    12px Inter,
-    system-ui,
-    sans-serif;
-}
-.timeline-canvas .vis-labelset .vis-label,
-.timeline-canvas .vis-time-axis .vis-text {
-  color: var(--md-sys-color-on-surface-variant);
-}
-.timeline-canvas .vis-item {
-  background: var(--md-sys-color-primary-container);
-  border-color: var(--md-sys-color-primary-container);
-  color: var(--md-sys-color-on-primary-container);
-  border-radius: var(--md-sys-shape-corner-extra-small);
-}
-.timeline-canvas .vis-item.vis-selected {
-  background: var(--md-sys-color-primary-container);
-  border-color: var(--md-sys-color-on-primary-container);
-}
-.timeline-canvas .vis-item.event {
-  background: var(--md-sys-color-primary-container);
-  border-style: dashed;
-  border-color: var(--md-sys-color-on-primary-container);
-}
-.timeline-canvas :is(.vis-panel, .vis-labelset .vis-label, .vis-time-axis .vis-grid) {
-  border-color: var(--md-sys-color-primary-container);
-}
 .timeline-import-dialog {
   width: min(760px, 92vw);
 }
@@ -1907,6 +1878,19 @@ button:not(:where(.monaco-editor *, .vega-player *)) {
   border: 0;
   background: transparent;
   box-shadow: none;
+}
+@media (min-width: 840px) {
+  .author-workbench .timeline-edit-group button,
+  .author-workbench .author-stage-bar button {
+    min-inline-size: var(--author-target);
+    min-block-size: var(--author-target);
+    block-size: var(--author-target);
+    padding-block: 0;
+  }
+  .author-workbench :is(.timeline-edit-group, .author-stage-bar) .author-icon-button {
+    inline-size: var(--author-target);
+    padding-inline: 0;
+  }
 }
 .field :is(input, textarea, select) {
   font-family: var(--app-font);

@@ -64,6 +64,7 @@ export function NativeInspector({
   embedded = false,
   hideHeader = false,
   hideTimedAdvance = false,
+  boundActorField,
 }: {
   statement: EditorStatement | undefined;
   session: EditorSession;
@@ -71,6 +72,7 @@ export function NativeInspector({
   embedded?: boolean;
   hideHeader?: boolean;
   hideTimedAdvance?: boolean;
+  boundActorField?: string;
 }) {
   const [editingLocale, setEditingLocale] = useState<string>();
   const resourceListId = useId();
@@ -181,6 +183,7 @@ export function NativeInspector({
     (field) =>
       !["sourceIdentity", "forgetSource", "sourceScene", "webgalAnimationPreset"].includes(field.key) &&
       (!hideTimedAdvance || field.key !== "advanceAfterSeconds") &&
+      field.key !== boundActorField &&
       (!animationNode || !["animationVersion", "relative", "inherit", "relativeCalc"].includes(field.key)),
   );
   let locales: readonly string[] = [];

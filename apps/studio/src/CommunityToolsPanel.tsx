@@ -207,7 +207,7 @@ export function CommunityToolsPanel({
               {group.parts.map((part, index) => (
                 <li key={index}>
                   <span>
-                    {String(part.id ?? index)} · {part.path}
+                    {String(part.id ?? index)}, {part.path}
                   </span>
                   <button aria-label={`上移部件 ${index + 1}`} disabled={!index} onClick={() => move(index, -1)}>
                     <StudioIcon name="chevron-up" />

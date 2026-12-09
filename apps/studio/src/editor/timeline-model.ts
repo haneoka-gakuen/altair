@@ -65,7 +65,7 @@ export const automaticLane = (node: AltairAuthoredNode) =>
 export function cueLane(cue: TimelineCue, lanes: ReadonlyMap<string, string>) {
   const id = cue.track.laneId;
   const name = (typeof id === "string" ? lanes.get(id) : undefined) ??
-    (cue.trackActor ? `${cue.trackActor} · ${tr(cue.trackName)}` : tr(cue.trackName));
+    (cue.trackActor ? `${cue.trackActor}, ${tr(cue.trackName)}` : tr(cue.trackName));
   return { id: cue.trackId, name };
 }
 
@@ -480,6 +480,19 @@ export function updateCue(
   role?: "lifetime" | "event",
   context?: TimelineTimingContext,
 ): AltairAuthoredNode {
+  const next = positionCue(node, id, atSeconds, duration, role, context);
+  return rippleTimelineFollowing(timelineCues(node, context), next, id, context);
+}
+
+/** Direct placement for compound edits that handle collisions and ripple once. */
+export function positionCue(
+  node: AltairAuthoredNode,
+  id: string,
+  atSeconds: number,
+  duration?: number,
+  role?: "lifetime" | "event",
+  context?: TimelineTimingContext,
+): AltairAuthoredNode {
   if (
     !Number.isFinite(atSeconds) ||
     atSeconds < 0 ||
@@ -596,7 +609,7 @@ export function updateCue(
         : {}),
   };
   const tracks = cues.map((cue) => (cue.node.id === id ? track : cue.track));
-  return rippleTimelineFollowing(cues, { ...node, children, arguments: { ...node.arguments, tracks } }, id, context);
+  return { ...node, children, arguments: { ...node.arguments, tracks } };
 }
 
 export function linkTimelineCue(

@@ -50,7 +50,7 @@ export function listReusableTimelines(workspace: AltairAuthoredWorkspace) {
     name:
       typeof node.arguments.title === "string" && node.arguments.title.trim()
         ? node.arguments.title.trim()
-        : `${scene.name} · ${index + 1}`,
+        : `${scene.name}, ${index + 1}`,
   }));
 }
 

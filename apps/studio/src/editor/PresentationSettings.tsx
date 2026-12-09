@@ -100,7 +100,7 @@ export function PresentationSettings({ session }: { session: EditorSession }) {
               <span>{speaker}</span>
               <select
                 value={typeof bindings[speaker] === "string" ? bindings[speaker] : ""}
-                aria-label={`${tr("Speaker binding")} · ${speaker}`}
+                aria-label={`${tr("Speaker binding")}, ${speaker}`}
                 onChange={(event) => update({ bindings: { ...bindings, [speaker]: event.target.value } })}
               >
                 <option value="">{tr("Automatic")}</option>

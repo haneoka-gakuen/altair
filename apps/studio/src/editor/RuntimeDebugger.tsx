@@ -158,7 +158,7 @@ export function RuntimeDebugger({
           </button>
           <table>
             <caption>
-              {tr("Web Audio")} ·{" "}
+              {tr("Web Audio")},{" "}
               {tr(
                 ({ running: "Running", suspended: "Suspended", closed: "Closed" } as Record<string, string>)[
                   audio?.device ?? ""

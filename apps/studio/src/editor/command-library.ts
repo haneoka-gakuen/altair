@@ -66,7 +66,7 @@ export function importCommandLibrary(text: string): AltairCommandLibrary {
     const statement = parseWebGalScene(raw).statements.find((statement) => statement.kind !== "comment");
     if (!statement) continue;
     const name = statement.kind === "dialogue" ? "say" : statement.name.toLowerCase();
-    const group = convert(crypto.randomUUID(), tr("Default \u00B7 {{p0}}", { p0: name }), [raw]);
+    const group = convert(crypto.randomUUID(), tr("Default, {{p0}}", { p0: name }), [raw]);
     groups.push(group);
     byName.set(name, group);
     const first = group.nodes[0];
