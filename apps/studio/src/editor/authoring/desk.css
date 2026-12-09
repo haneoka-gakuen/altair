@@ -1497,7 +1497,7 @@ body:has(.author-workbench) :is(.editor-file-menu, .modal-content) {
   grid-area: scrub;
   inline-size: calc(100% + 14px);
   min-block-size: 0;
-  block-size: 12px;
+  block-size: 24px;
   margin: 0 -4px 0 -10px;
   padding: 0;
   border: 0;
@@ -1508,30 +1508,6 @@ body:has(.author-workbench) :is(.editor-file-menu, .modal-content) {
 .author-stage-scrub:disabled {
   cursor: default;
   opacity: 0.5;
-}
-.author-stage-scrub::-webkit-slider-runnable-track {
-  block-size: 3px;
-  background: linear-gradient(to right, var(--desk-accent) var(--scrub, 0%), var(--desk-line-strong) var(--scrub, 0%));
-}
-.author-stage-scrub::-moz-range-track {
-  block-size: 3px;
-  background: linear-gradient(to right, var(--desk-accent) var(--scrub, 0%), var(--desk-line-strong) var(--scrub, 0%));
-}
-.author-stage-scrub::-webkit-slider-thumb {
-  inline-size: 10px;
-  block-size: 10px;
-  margin-block-start: -3.5px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--desk-text);
-  appearance: none;
-}
-.author-stage-scrub::-moz-range-thumb {
-  inline-size: 10px;
-  block-size: 10px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--desk-text);
 }
 .author-stage-timecode {
   grid-area: time;

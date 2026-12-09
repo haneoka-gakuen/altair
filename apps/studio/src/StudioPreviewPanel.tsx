@@ -1,3 +1,4 @@
+import { MaterialSlider } from "./MaterialSlider";
 import type { RefObject } from "react";
 import type { StoryDiagnostic } from "@haneoka/altair";
 import type { AltairStudioEmbeddedPreviewConfig } from "./preview-bridge";
@@ -114,12 +115,11 @@ export function StudioPreviewPanel({
         <button aria-label="Previous source line" onClick={() => onCursorLine(cursorLine - 1)}>
           <StudioIcon name="chevron-left" />
         </button>
-        <input
+        <MaterialSlider
           aria-label="Preview source line"
           max={sourceLineCount}
-          min="1"
+          min={1}
           onChange={(event) => onCursorLine(Number(event.target.value))}
-          type="range"
           value={cursorLine}
         />
         <button aria-label="Next source line" onClick={() => onCursorLine(cursorLine + 1)}>

@@ -1,0 +1,84 @@
+/* Keep browser keyboard, form and touch semantics in the compact editor. */
+input.material-slider {
+  --rail: linear-gradient(to right, var(--md-sys-color-primary) var(--slider-position), var(--md-sys-color-secondary-container) var(--slider-position));
+  appearance: none;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.material-slider::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--rail);
+}
+.material-slider::-moz-range-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--rail);
+}
+.material-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 4px;
+  height: 20px;
+  margin-top: -6px;
+  border-radius: 2px;
+  background: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 3px var(--md-sys-color-surface-container);
+}
+.material-slider::-moz-range-thumb {
+  width: 4px;
+  height: 20px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 3px var(--md-sys-color-surface-container);
+}
+@media (pointer: coarse) {
+  input.material-slider { min-height: 48px; }
+}
+@media (forced-colors: none) {
+  input:is([type="checkbox"], [type="radio"]) {
+    appearance: none;
+    display: inline-grid;
+    place-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 2px solid var(--md-sys-color-on-surface-variant);
+    border-radius: 4px;
+    background: transparent;
+    vertical-align: middle;
+  }
+  input[type="radio"] { border-radius: 50%; }
+  input:is([type="checkbox"], [type="radio"]):checked { border-color: var(--md-sys-color-primary); }
+  input[type="checkbox"]:is(:checked, :indeterminate) { background: var(--md-sys-color-primary); }
+  input[type="checkbox"]:checked::after {
+    content: "";
+    width: 4px;
+    height: 8px;
+    border: solid var(--md-sys-color-on-primary);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  input[type="checkbox"]:indeterminate::after { content: ""; width: 8px; border-top: 2px solid var(--md-sys-color-on-primary); }
+  input[type="radio"]:checked::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--md-sys-color-primary); }
+}
+@supports (appearance: base-select) {
+  select:not([multiple]):not([size]), select:not([multiple]):not([size])::picker(select) { appearance: base-select; }
+  select::picker(select) {
+    padding: 4px;
+    border: 1px solid var(--md-sys-color-outline-variant);
+    border-radius: 12px;
+    background: var(--md-sys-color-surface-container);
+    color: var(--md-sys-color-on-surface);
+    box-shadow: var(--md-sys-elevation-level2);
+    max-height: min(60dvh, 420px);
+  }
+  select::picker-icon { color: var(--md-sys-color-on-surface-variant); }
+  select option { min-height: 32px; padding: 4px 10px; border-radius: 8px; }
+  select option:checked { background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+  select option:is(:hover,:focus-visible) { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+}

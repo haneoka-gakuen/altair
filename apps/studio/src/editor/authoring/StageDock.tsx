@@ -1,3 +1,4 @@
+import { MaterialSlider } from "../../MaterialSlider";
 import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import {
   ChevronDown,
@@ -135,30 +136,26 @@ export function StageDock({
       </div>
       <div className="author-stage-bar" data-transport={timeline ? "timeline" : "scene"}>
         {timeline ? (
-          <input
+          <MaterialSlider
             className="author-stage-scrub"
-            type="range"
             min={0}
             max={timeline.duration}
             step="any"
             value={clock.seconds}
             disabled={!clock.ready}
             aria-label={t("Timeline playhead")}
-            style={{ "--scrub": `${timeline.duration ? (100 * clock.seconds) / timeline.duration : 0}%` } as CSSProperties}
             onChange={(event) => transport.seek(event.currentTarget.valueAsNumber)}
             onKeyDown={(event) => timelineRangeKey(event, keys)}
           />
         ) : (
-          <input
+          <MaterialSlider
             className="author-stage-scrub"
-            type="range"
             min={0}
             max={last}
             step={1}
             value={Math.min(position, last)}
             disabled={!canPlay}
             aria-label={t("Playback position")}
-            style={{ "--scrub": `${last ? (100 * Math.min(position, last)) / last : 0}%` } as CSSProperties}
             onChange={(event) => onSeek(event.currentTarget.valueAsNumber)}
           />
         )}

@@ -1,3 +1,4 @@
+import { MaterialSlider } from "../MaterialSlider";
 import { normalizeWebGalAnimation } from "@haneoka/vega-plugin-webgal/animation";
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FocusEvent } from "react";
 import "./webgal-animation-frames-editor.css";
@@ -499,8 +500,7 @@ export function WebGalAnimationFramesEditor({ session, nodeId }: { session: Edit
               <legend>{tr("Frame {{number}}", { number: selected + 1 })}</legend>
               <label className="animation-frame-duration">
                 <span>{tr("Duration (ms)")}</span>
-                <input
-                  type="range"
+                <MaterialSlider
                   min={0}
                   max={Math.max(60000, ...timeline.map((frame) => frame.durationMs))}
                   step={10}
