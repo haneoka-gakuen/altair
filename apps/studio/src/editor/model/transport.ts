@@ -90,6 +90,16 @@ export class PreviewTransport {
     this.publish({ ready, running });
   }
 
+  get showingTimelineFrame(): boolean {
+    return this.sampled && !!this.state.target;
+  }
+
+  suspendSampling(): void {
+    this.stopClock();
+    this.cancelSampling();
+    this.publish({ ready: false, error: "" });
+  }
+
   /** Repaint only after the new preview provider has accepted the edited scene. */
   restoreFrame(): boolean {
     if (!this.sampled || !this.state.target) return false;

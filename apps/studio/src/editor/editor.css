@@ -1873,25 +1873,6 @@ button:not(:where(.monaco-editor *, .vega-player *)) {
   font-family: var(--app-font);
   font-size: var(--md-sys-typescale-body-medium-size);
 }
-.author-workbench .author-media-search input[type="search"] {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-@media (min-width: 840px) {
-  .author-workbench .timeline-edit-group button,
-  .author-workbench .author-stage-bar button {
-    min-inline-size: var(--author-target);
-    min-block-size: var(--author-target);
-    block-size: var(--author-target);
-    padding-block: 0;
-  }
-  .author-workbench :is(.timeline-edit-group, .author-stage-bar) .author-icon-button {
-    inline-size: var(--author-target);
-    padding-inline: 0;
-  }
-}
 .field :is(input, textarea, select) {
   font-family: var(--app-font);
   font-size: var(--md-sys-typescale-body-medium-size);

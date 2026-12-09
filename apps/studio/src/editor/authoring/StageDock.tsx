@@ -7,14 +7,13 @@ import {
   Maximize2,
   Play,
   Pause,
-  RotateCcw,
-  SlidersHorizontal,
   StepForward,
 } from "@haneoka/altair-ui-react";
 import { useStudioI18n } from "../i18n";
 import { timelineRangeKey } from "../timeline-transport";
 import type { PreviewTransport } from "../model/transport";
 import type { CastRef } from "./Manuscript";
+import { SkipEndIcon, SkipStartIcon, formatTimecode } from "./desk-icons";
 
 export interface StageDockProps {
   stage: ReactNode;
@@ -30,11 +29,9 @@ export interface StageDockProps {
   scenes?: readonly { id: string; title: string; chapter?: string }[];
   activeSceneId?: string;
   onSelectScene?(sceneId: string): void;
-  panelOpen?: boolean;
   /** The session's single playhead. When it is bound to a timeline, the bar edits time instead of statements. */
   transport: PreviewTransport;
   onToggleCollapsed(): void;
-  onTogglePanel?(): void;
   onFullscreen?(): void;
   onPlay(): void;
   onResume(): void;
@@ -57,10 +54,8 @@ export function StageDock({
   scenes,
   activeSceneId,
   onSelectScene,
-  panelOpen,
   transport,
   onToggleCollapsed,
-  onTogglePanel,
   onFullscreen,
   onPlay,
   onResume,
@@ -71,7 +66,6 @@ export function StageDock({
   const { t } = useStudioI18n();
   const clock = useSyncExternalStore(transport.subscribe, transport.getSnapshot);
   const timeline = clock.target;
-  const hasTimelineTransport = Boolean(timeline);
   const isPlaying = timeline ? clock.playing : playing;
   const canToggle = timeline ? clock.ready || clock.playing : canPlay;
   const keys = {
@@ -80,6 +74,19 @@ export function StageDock({
     seekStart: () => transport.seekStart(),
     seekEnd: () => transport.seekEnd(),
   };
+  const last = Math.max(0, length - 1);
+  const button = (label: string, icon: ReactNode, onClick: (shift: boolean) => void, disabled: boolean, shortcut?: string) => (
+    <button
+      type="button"
+      className="author-icon-button"
+      disabled={disabled}
+      aria-label={label}
+      title={shortcut ? `${label} (${shortcut})` : label}
+      onClick={(event) => onClick(event.shiftKey)}
+    >
+      {icon}
+    </button>
+  );
   return (
     <section
       className={collapsed ? "author-stage is-collapsed" : "author-stage"}
@@ -109,7 +116,7 @@ export function StageDock({
               {speakers.map((speaker) => (
                 <li key={speaker.castId} title={speaker.displayName}>
                   {speaker.avatar ? (
-                    <img src={speaker.avatar} alt={speaker.displayName} width={28} height={28} loading="lazy" />
+                    <img src={speaker.avatar} alt={speaker.displayName} width={20} height={20} loading="lazy" />
                   ) : (
                     <span aria-label={speaker.displayName}>{Array.from(speaker.displayName)[0]}</span>
                   )}
@@ -120,151 +127,82 @@ export function StageDock({
         </div>
         <div className="author-monitor-actions">
           {activeTools}
-          {onFullscreen && (
-            <button
-              type="button"
-              className="author-icon-button"
-              aria-label={t("Fullscreen preview")}
-              title={t("Fullscreen preview")}
-              onClick={onFullscreen}
-            >
-              <Maximize2 aria-hidden />
-            </button>
-          )}
-          {onTogglePanel && (
-            <button
-              type="button"
-              className="author-icon-button"
-              aria-pressed={Boolean(panelOpen)}
-              aria-label={t("Toggle properties")}
-              title={t("Toggle properties")}
-              onClick={onTogglePanel}
-            >
-              <SlidersHorizontal aria-hidden />
-            </button>
-          )}
           {stageMenu}
         </div>
       </header>
       <div className="author-monitor">
         <div className="author-stage-frame">{stage}</div>
       </div>
-      <div className="author-stage-bar" data-transport={hasTimelineTransport ? "timeline" : "scene"}>
-        <button
-          type="button"
-          className="author-icon-button author-button--filled"
-          disabled={!canToggle}
-          aria-label={t(isPlaying ? "Pause" : "Play")}
-          title={t(isPlaying ? "Pause" : "Play")}
-          aria-keyshortcuts="Space"
-          onClick={() => {
-            if (timeline) transport.toggle();
-            else if (playing) onStop();
-            else onResume();
-          }}
-        >
-          {isPlaying ? <Pause aria-hidden /> : <Play aria-hidden />}
-        </button>
+      <div className="author-stage-bar" data-transport={timeline ? "timeline" : "scene"}>
         {timeline ? (
-          <>
-            <button
-              type="button"
-              className="author-icon-button"
-              disabled={!clock.ready}
-              aria-label={t("Previous frame")}
-              title={t("Previous frame")}
-              onClick={(event) => transport.step(-1, event.shiftKey ? 1 : undefined)}
-            >
-              <ChevronLeft aria-hidden />
-            </button>
-            <button
-              type="button"
-              className="author-icon-button"
-              disabled={!clock.ready}
-              aria-label={t("Next frame")}
-              title={t("Next frame")}
-              onClick={(event) => transport.step(1, event.shiftKey ? 1 : undefined)}
-            >
-              <ChevronRight aria-hidden />
-            </button>
-            <button
-              type="button"
-              className="author-icon-button author-stage-desktop-only"
-              disabled={!clock.ready}
-              onClick={() => transport.seekStart()}
-              aria-label={t("Jump to start")}
-              title={t("Jump to start")}
-            >
-              <RotateCcw aria-hidden />
-            </button>
-            <button
-              type="button"
-              className="author-icon-button author-stage-desktop-only"
-              disabled={!canPlay}
-              onClick={onPlay}
-              aria-label={t("Run from current statement")}
-              title={t("Run from current statement")}
-              aria-keyshortcuts="Control+Enter Meta+Enter"
-            >
-              <StepForward aria-hidden />
-            </button>
-            <label className="author-stage-position">
-              <input
-                type="range"
-                min={0}
-                max={timeline.duration}
-                step="any"
-                value={clock.seconds}
-                disabled={!clock.ready}
-                aria-label={t("Timeline playhead")}
-                onChange={(event) => transport.seek(event.currentTarget.valueAsNumber)}
-                onKeyDown={(event) => timelineRangeKey(event, keys)}
-              />
-              <output aria-live="off">
-                {clock.seconds.toFixed(2)} s / {timeline.duration.toFixed(2)} s
-              </output>
-            </label>
-          </>
+          <input
+            className="author-stage-scrub"
+            type="range"
+            min={0}
+            max={timeline.duration}
+            step="any"
+            value={clock.seconds}
+            disabled={!clock.ready}
+            aria-label={t("Timeline playhead")}
+            style={{ "--scrub": `${timeline.duration ? (100 * clock.seconds) / timeline.duration : 0}%` } as CSSProperties}
+            onChange={(event) => transport.seek(event.currentTarget.valueAsNumber)}
+            onKeyDown={(event) => timelineRangeKey(event, keys)}
+          />
         ) : (
-          <>
-            <button
-              type="button"
-              className="author-icon-button author-stage-desktop-only"
-              disabled={!canPlay}
-              onClick={onRestart}
-              aria-label={t("Run from the beginning")}
-              title={t("Run from the beginning")}
-            >
-              <RotateCcw aria-hidden />
-            </button>
-            <button
-              type="button"
-              className="author-icon-button"
-              disabled={!canPlay}
-              onClick={onPlay}
-              aria-label={t("Run from current statement")}
-              title={t("Run from current statement")}
-              aria-keyshortcuts="Control+Enter Meta+Enter"
-            >
-              <StepForward aria-hidden />
-            </button>
-            <label className="author-stage-position">
-              <input
-                type="range"
-                min={0}
-                max={Math.max(0, length - 1)}
-                step={1}
-                value={Math.min(position, Math.max(0, length - 1))}
-                disabled={!canPlay}
-                aria-label={t("Playback position")}
-                onChange={(event) => onSeek(event.currentTarget.valueAsNumber)}
-              />
-              <output>{t("authoring.lineProgress", { current: length ? position + 1 : 0, total: length })}</output>
-            </label>
-          </>
+          <input
+            className="author-stage-scrub"
+            type="range"
+            min={0}
+            max={last}
+            step={1}
+            value={Math.min(position, last)}
+            disabled={!canPlay}
+            aria-label={t("Playback position")}
+            style={{ "--scrub": `${last ? (100 * Math.min(position, last)) / last : 0}%` } as CSSProperties}
+            onChange={(event) => onSeek(event.currentTarget.valueAsNumber)}
+          />
         )}
-        <div className="author-stage-phone-only">
-          {stageMenu}
+        <output className="author-stage-timecode" aria-live="off">
+          {timeline ? (
+            <span title={formatTimecode(timeline.duration, timeline.frameRate)}>
+              {formatTimecode(timeline.duration, timeline.frameRate).replace(/^00:/, "")}
+            </span>
+          ) : (
+            <span>{t("authoring.lineProgress", { current: length ? Math.min(position, last) + 1 : 0, total: length })}</span>
+          )}
+        </output>
+        <div className="author-transport" role="group" aria-label={t("Playback")}>
+          {timeline
+            ? button(t("Jump to start"), <SkipStartIcon />, () => transport.seekStart(), !clock.ready, "Home")
+            : button(t("Run from the beginning"), <SkipStartIcon />, onRestart, !canPlay)}
+          {timeline
+            ? button(t("Previous frame"), <ChevronLeft aria-hidden />, (shift) => transport.step(-1, shift ? 1 : undefined), !clock.ready, "←")
+            : button(t("Previous line"), <ChevronLeft aria-hidden />, () => onSeek(position - 1), !canPlay || position <= 0)}
+          <button
+            type="button"
+            className="author-icon-button author-transport-play"
+            disabled={!canToggle}
+            aria-label={t(isPlaying ? "Pause" : "Play")}
+            title={`${t(isPlaying ? "Pause" : "Play")} (Space)`}
+            aria-keyshortcuts="Space"
+            onClick={() => {
+              if (timeline) transport.toggle();
+              else if (playing) onStop();
+              else onResume();
+            }}
+          >
+            {isPlaying ? <Pause aria-hidden /> : <Play aria-hidden />}
+          </button>
+          {timeline
+            ? button(t("Next frame"), <ChevronRight aria-hidden />, (shift) => transport.step(1, shift ? 1 : undefined), !clock.ready, "→")
+            : button(t("Next line"), <ChevronRight aria-hidden />, () => onSeek(position + 1), !canPlay || position >= last)}
+          {timeline
+            ? button(t("Jump to end"), <SkipEndIcon />, () => transport.seekEnd(), !clock.ready, "End")
+            : button(t("Run from current statement"), <StepForward aria-hidden />, onPlay, !canPlay, "Ctrl+Enter")}
+        </div>
+        <div className="author-transport-end">
+          {timeline && button(t("Run from current statement"), <StepForward aria-hidden />, onPlay, !canPlay, "Ctrl+Enter")}
+          {onFullscreen && button(t("Fullscreen preview"), <Maximize2 aria-hidden />, onFullscreen, false)}
           <button
             type="button"
             className="author-icon-button author-stage-collapse"

@@ -2,9 +2,11 @@ import { useMemo, useRef, useState, type DragEvent } from "react";
 import { MEDIA_DRAG_TYPE } from "../timeline/TimelineTracks";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
+  ArrowUp,
   Download,
   Folder,
   Image,
+  LayoutList,
   MoreVertical,
   Music,
   Plus,
@@ -58,6 +60,8 @@ function MediaCategoryIcon({ category }: { category: ProjectMediaCategory }) {
   }
 }
 
+const folderOf = (item: ProjectMediaItem) => (item.path?.includes("/") ? item.path.slice(0, item.path.lastIndexOf("/")) : "");
+
 export function ProjectMediaDock({
   items,
   selectedId,
@@ -84,6 +88,8 @@ export function ProjectMediaDock({
   const { i18n } = useStudioI18n();
   const [category, setCategory] = useState<ProjectMediaFilter>("all");
   const [query, setQuery] = useState("");
+  const [folder, setFolder] = useState("");
+  const [view, setView] = useState<"grid" | "list">("grid");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const counts = useMemo(() => {
@@ -93,23 +99,44 @@ export function ProjectMediaDock({
     return map;
   }, [items]);
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase();
-    return items.filter((item) => {
-      if (category !== "all" && item.category !== category) return false;
-      if (!q) return true;
-      return `${item.label} ${item.subtitle} ${item.path ?? ""} ${item.resourceRef ?? ""}`
-        .toLocaleLowerCase()
-        .includes(q);
-    });
-  }, [items, category, query]);
+  const needle = query.trim().toLocaleLowerCase();
+  // Folders only organise the unfiltered library; a search or a category shows every match flat.
+  const browsing = !needle && category === "all";
+  const folders = useMemo(() => {
+    if (!browsing) return [];
+    const prefix = folder ? `${folder}/` : "";
+    const found = new Map<string, number>();
+    for (const item of items) {
+      const dir = folderOf(item);
+      if (!dir.startsWith(prefix) || dir === folder) continue;
+      const name = dir.slice(prefix.length).split("/")[0]!;
+      found.set(name, (found.get(name) ?? 0) + 1);
+    }
+    return [...found].sort(([a], [b]) => a.localeCompare(b, i18n.language));
+  }, [items, folder, browsing, i18n.language]);
 
-  const visualItems = visible.filter((item) => item.category !== "audio" && item.category !== "effect");
-  const rowItems = visible.filter((item) => item.category === "audio" || item.category === "effect");
+  const visible = useMemo(
+    () =>
+      items.filter((item) => {
+        if (browsing) return !folder || folderOf(item).startsWith(folder + "/") || folderOf(item) === folder;
+        if (category !== "all" && item.category !== category) return false;
+        return (
+          !needle ||
+          `${item.label} ${item.subtitle} ${item.path ?? ""} ${item.resourceRef ?? ""}`.toLocaleLowerCase().includes(needle)
+        );
+      }),
+    [items, category, needle, folder, browsing],
+  );
+
+  const visualItems =
+    view === "grid" ? visible.filter((item) => item.category !== "audio" && item.category !== "effect") : [];
+  const rowItems =
+    view === "grid" ? visible.filter((item) => item.category === "audio" || item.category === "effect") : visible;
   const hasRealMedia = items.some((item) => !item.builtin);
 
   const isInSelection = (item: ProjectMediaItem) =>
     Boolean((item.path && usedAssets.has(item.path)) || (item.resourceRef && usedAssets.has(item.resourceRef)));
+  const crumbs = folder ? folder.split("/") : [];
 
   return (
     <div className="author-media-dock">
@@ -127,8 +154,27 @@ export function ProjectMediaDock({
         }}
       />
 
+      <div className="author-media-categories" role="tablist" aria-label={tr("Media categories")}>
+        {CATEGORIES.map((entry) => {
+          const count = counts.get(entry.id) ?? 0;
+          return (
+            <button
+              key={entry.id}
+              type="button"
+              role="tab"
+              aria-selected={category === entry.id}
+              className="author-media-chip"
+              title={`${tr(entry.label)} (${count})`}
+              onClick={() => setCategory(entry.id)}
+            >
+              {tr(entry.label)}
+            </button>
+          );
+        })}
+      </div>
+
       <div className="author-media-toolbar">
-        <label className="author-media-search">
+        <label className="author-field-search">
           <Search aria-hidden />
           <input
             type="search"
@@ -147,15 +193,14 @@ export function ProjectMediaDock({
             <button
               type="button"
               className="author-icon-button"
-              aria-label={tr("Close")}
-              title={tr("Close")}
+              aria-label={tr("Clear search")}
+              title={tr("Clear search")}
               onClick={() => setQuery("")}
             >
               <X aria-hidden />
             </button>
           )}
         </label>
-
         <button
           type="button"
           className="author-icon-button"
@@ -166,18 +211,16 @@ export function ProjectMediaDock({
         >
           <Upload aria-hidden />
         </button>
-
         <button
           type="button"
           className="author-icon-button"
-          disabled={importing}
-          aria-label={tr("Import from server")}
-          title={tr("Import from server")}
-          onClick={onServerAssets}
+          aria-pressed={view === "list"}
+          aria-label={tr("List view")}
+          title={tr("List view")}
+          onClick={() => setView((current) => (current === "grid" ? "list" : "grid"))}
         >
-          <Download aria-hidden />
+          <LayoutList aria-hidden />
         </button>
-
         <DropdownMenu.Root dir={i18n.dir()}>
           <DropdownMenu.Trigger asChild>
             <button
@@ -190,12 +233,10 @@ export function ProjectMediaDock({
             </button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
-            <DropdownMenu.Content className="editor-file-menu" align="end" sideOffset={6}>
-              <DropdownMenu.Item disabled={importing} onSelect={() => fileInputRef.current?.click()}>
-                {tr("Import files")}
-              </DropdownMenu.Item>
+            <DropdownMenu.Content className="editor-file-menu" align="end" sideOffset={4}>
               <DropdownMenu.Item disabled={importing} onSelect={onServerAssets}>
-                {tr("Import from server")}
+                <span>{tr("Import from server")}</span>
+                <Download aria-hidden size={16} />
               </DropdownMenu.Item>
               <DropdownMenu.Item disabled={importing} onSelect={onImportAssetPack}>
                 {tr("Import asset pack")}
@@ -207,32 +248,58 @@ export function ProjectMediaDock({
         </DropdownMenu.Root>
       </div>
 
-      <div className="author-media-categories" role="tablist" aria-label={tr("Media categories")}>
-        {CATEGORIES.map((entry) => {
-          const count = counts.get(entry.id) ?? 0;
-          return (
+      {browsing && crumbs.length > 0 && (
+        <nav className="author-media-crumbs" aria-label={tr("Folders")}>
+          <button type="button" onClick={() => setFolder(crumbs.slice(0, -1).join("/"))} aria-label={tr("Parent folder")} title={tr("Parent folder")}>
+            <ArrowUp aria-hidden />
+          </button>
+          <button type="button" onClick={() => setFolder("")}>
+            {tr("Project media")}
+          </button>
+          {crumbs.map((name, index) => (
             <button
-              key={entry.id}
+              key={crumbs.slice(0, index + 1).join("/")}
               type="button"
-              role="tab"
-              aria-selected={category === entry.id}
-              className="author-media-chip"
-              onClick={() => setCategory(entry.id)}
+              aria-current={index === crumbs.length - 1 ? "location" : undefined}
+              onClick={() => setFolder(crumbs.slice(0, index + 1).join("/"))}
             >
-              <span>{tr(entry.label)}</span>
-              {entry.id !== "all" && count > 0 && <span className="author-media-chip-count">{count}</span>}
+              {name}
             </button>
-          );
-        })}
-      </div>
+          ))}
+        </nav>
+      )}
 
-      <div className="author-media-content">
-        {visible.length === 0 ? (
+      <div className="author-media-content" data-view={view}>
+        {visible.length === 0 && folders.length === 0 ? (
           <div className="author-media-empty">
-            <p>{tr(hasRealMedia || query.trim() ? "authoring.noOptions" : "No project media yet")}</p>
+            <p>{tr(hasRealMedia || needle ? "authoring.noOptions" : "No project media yet")}</p>
+            {!hasRealMedia && !needle && (
+              <button type="button" className="author-button author-button--tonal" disabled={importing} onClick={() => fileInputRef.current?.click()}>
+                <Upload aria-hidden />
+                {tr("Import files")}
+              </button>
+            )}
           </div>
         ) : (
           <>
+            {folders.length > 0 && (
+              <div className="author-media-folders" role="list" aria-label={tr("Folders")}>
+                {folders.map(([name, count]) => (
+                  <div key={name} role="listitem">
+                    <button
+                      type="button"
+                      className="author-media-folder"
+                      onClick={() => setFolder(folder ? `${folder}/${name}` : name)}
+                    >
+                      <Folder aria-hidden />
+                      <span className="author-media-label">{name}</span>
+                      <span className="author-media-count">{count}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {visualItems.length > 0 && (
               <div className="author-media-grid" role="list" aria-label={tr("Project media")}>
                 {visualItems.map((item) => {
@@ -250,7 +317,7 @@ export function ProjectMediaDock({
                         type="button"
                         className="author-media-card-main"
                         aria-pressed={selected}
-                        title={item.subtitle}
+                        title={`${item.label}\n${item.subtitle}`}
                         draggable
                         onDragStart={(event) => dragMedia(event, item)}
                         onClick={() => onSelect(item)}
@@ -258,16 +325,22 @@ export function ProjectMediaDock({
                       >
                         <span className="author-media-thumb">
                           {item.thumbUrl ? (
-                            <img src={item.thumbUrl} alt="" loading="lazy" />
+                            <img src={item.thumbUrl} alt="" loading="lazy" draggable={false} />
                           ) : (
                             <MediaCategoryIcon category={item.category} />
                           )}
                           {used && <span className="author-media-used-dot" title={tr("Used in selection")} />}
                         </span>
-                        <span className="author-media-card-meta">
-                          <span className="author-media-label">{item.label}</span>
-                          <span className="author-media-sub">{item.subtitle}</span>
-                        </span>
+                        <span className="author-media-label">{item.label}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="author-media-add"
+                        aria-label={tr("Insert into timeline")}
+                        title={tr("Insert into timeline")}
+                        onClick={() => onInsert(item)}
+                      >
+                        <Plus aria-hidden />
                       </button>
                     </div>
                   );
@@ -299,13 +372,26 @@ export function ProjectMediaDock({
                         onDoubleClick={() => onInsert(item)}
                       >
                         <span className="author-media-row-icon">
-                          <MediaCategoryIcon category={item.category} />
+                          {item.thumbUrl ? (
+                            <img src={item.thumbUrl} alt="" loading="lazy" draggable={false} />
+                          ) : (
+                            <MediaCategoryIcon category={item.category} />
+                          )}
                         </span>
                         <span className="author-media-card-meta">
                           <span className="author-media-label">{item.label}</span>
                           <span className="author-media-sub">{item.subtitle}</span>
                         </span>
                         {used && <span className="author-media-used-dot" title={tr("Used in selection")} />}
+                      </button>
+                      <button
+                        type="button"
+                        className="author-media-add"
+                        aria-label={tr("Insert into timeline")}
+                        title={tr("Insert into timeline")}
+                        onClick={() => onInsert(item)}
+                      >
+                        <Plus aria-hidden />
                       </button>
                     </div>
                   );

@@ -18,6 +18,7 @@ import { audioWaveformPath } from "../audio-waveform";
 import type { ProjectFile } from "../library";
 import type { PreviewTransport } from "../model/transport";
 import { tr } from "../i18n";
+import { formatTimecode } from "../authoring/desk-icons";
 import { keyTimes } from "./keyframes";
 import "./tracks.css";
 
@@ -59,7 +60,7 @@ interface Drag {
   snap?: number;
 }
 
-const HEADER = 152;
+
 /** Trim grab zone at each clip edge: fine for a mouse, finger-sized for touch and pen. */
 const EDGE = 6;
 const TOUCH_EDGE = 20;
@@ -226,6 +227,7 @@ export function TimelineTracks({
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
+  const headerWidth = viewportWidth >= 920 ? 160 : viewportWidth >= 480 ? 116 : 92;
   const [pixelsPerSecond, setPixelsPerSecond] = useState(48);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
@@ -281,12 +283,12 @@ export function TimelineTracks({
   const timeAt = (clientX: number) => {
     const element = scroller.current!;
     const rect = element.getBoundingClientRect();
-    return Math.max(0, (clientX - rect.left - HEADER + element.scrollLeft) / pixelsPerSecond);
+    return Math.max(0, (clientX - rect.left - headerWidth + element.scrollLeft) / pixelsPerSecond);
   };
   const rowAt = (clientY: number) => {
     const element = scroller.current!;
     const target = element.ownerDocument
-      .elementsFromPoint(element.getBoundingClientRect().left + HEADER + 4, clientY)
+      .elementsFromPoint(element.getBoundingClientRect().left + headerWidth + 4, clientY)
       .find((node) => node instanceof HTMLElement && node.dataset.row);
     return (target as HTMLElement | undefined)?.dataset.row;
   };
@@ -297,7 +299,7 @@ export function TimelineTracks({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const fitScale = Math.max(120, viewportWidth - HEADER - 16) / end;
+  const fitScale = Math.max(120, viewportWidth - headerWidth - 16) / end;
   const minimumScale = Math.min(4, fitScale);
   useEffect(() => {
     onApi?.({
@@ -310,6 +312,7 @@ export function TimelineTracks({
     });
     return () => onApi?.(null);
   }, [onApi, fitScale, minimumScale]);
+  const timecode = useRef<HTMLOutputElement>(null);
   const cursor = useRef<HTMLDivElement>(null);
   const interval = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -325,15 +328,16 @@ export function TimelineTracks({
           Math.max(0, (range.end ?? target?.duration ?? 0) - range.start) * pixelsPerSecond + "px";
         interval.current.dataset.repeat = String(range.repeat);
       }
+      if (timecode.current) timecode.current.textContent = formatTimecode(seconds, frameRate).replace(/^00:/, "");
       const x = seconds * pixelsPerSecond;
       line.style.insetInlineStart = x + "px";
-      const visible = viewportWidth - HEADER;
+      const visible = viewportWidth - headerWidth;
       if (x < element.scrollLeft || x > element.scrollLeft + visible - 24)
         element.scrollLeft = Math.max(0, x - visible / 3);
     };
     follow();
     return transport.subscribe(follow);
-  }, [transport, pixelsPerSecond, viewportWidth]);
+  }, [transport, pixelsPerSecond, viewportWidth, headerWidth, frameRate]);
 
   const snapCandidates = (exclude: ReadonlySet<string>) => [
     0,
@@ -483,7 +487,7 @@ export function TimelineTracks({
       role="region"
       aria-label={tr("Cue timeline")}
       tabIndex={0}
-      style={{ "--timeline-header": `${HEADER}px`, "--timeline-width": `${width}px` } as CSSProperties}
+      style={{ "--timeline-header": `${headerWidth}px`, "--timeline-width": `${width}px` } as CSSProperties}
       onWheel={(event) => {
         if (!(event.ctrlKey || event.metaKey)) return;
         event.preventDefault();
@@ -494,7 +498,7 @@ export function TimelineTracks({
         requestAnimationFrame(() => {
           element.scrollLeft = Math.max(
             0,
-            anchor * next - (event.clientX - element.getBoundingClientRect().left - HEADER),
+            anchor * next - (event.clientX - element.getBoundingClientRect().left - headerWidth),
           );
         });
       }}
@@ -524,9 +528,10 @@ export function TimelineTracks({
     >
       <div className="timeline-sheet">
         <div className="timeline-ruler-row">
-          <div className="timeline-corner" />
+          <div className="timeline-corner"><output ref={timecode} aria-label={tr("Timeline playhead")} aria-live="off" /></div>
           <div
             className="timeline-ruler"
+            style={{ "--minor-tick": (step * pixelsPerSecond / 10) + "px" } as CSSProperties}
             onPointerDown={beginScrub}
             onPointerMove={(event) => {
               if (scrubbing) onSeek(timeAt(event.clientX));
@@ -537,7 +542,7 @@ export function TimelineTracks({
             <div ref={interval} className="timeline-range" hidden aria-hidden />
             {ticks.map((tick) => (
               <span key={tick} className="timeline-tick" style={{ insetInlineStart: tick * pixelsPerSecond }}>
-                {number.format(tick)}
+                {formatTimecode(tick, frameRate).replace(/^00:/, "")}
               </span>
             ))}
             {markers.map((marker) => {

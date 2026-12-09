@@ -66,9 +66,10 @@ export function Preview({
   const restoredBreakpoints = useRef<readonly VegaPreviewBreakpoint[] | undefined>(undefined);
   const [status, setStatus] = useState("Connecting preview"),
     [ready, setReady] = useState(false),
-    [synchronized, setSynchronized] = useState(false),
+    [syncedCompilation, setSyncedCompilation] = useState<typeof state.compilation>(),
     [editingTransform, setEditingTransform] = useState(false),
     [revision, setRevision] = useState(0);
+  const synchronized = !!state.compilation && syncedCompilation === state.compilation;
   const restoreExportPreview = useCallback((breakpoints?: readonly VegaPreviewBreakpoint[]) => {
     restoredBreakpoints.current = breakpoints;
     setRevision((value) => value + 1);
@@ -96,21 +97,21 @@ export function Preview({
   useEffect(() => {
     if (!projectReady || session.lifetimeSignal.aborted) {
       setReady(false);
-      setSynchronized(false);
+      setSyncedCompilation(undefined);
       return;
     }
     const controller = new AbortController();
     const closeSession = () => {
       controller.abort();
       setReady(false);
-      setSynchronized(false);
+      setSyncedCompilation(undefined);
     };
     session.lifetimeSignal.addEventListener("abort", closeSession, { once: true });
     let service: AltairVegaPreviewService | undefined;
     let unsubscribe: (() => void) | undefined;
     let unregisterAudition: (() => void) | undefined;
     setReady(false);
-    setSynchronized(false);
+    setSyncedCompilation(undefined);
     setPreviewError(false);
     setStatus("Connecting preview");
     void (async () => {
@@ -197,7 +198,7 @@ export function Preview({
   useEffect(() => {
     if (!ready || !state.compilation) return;
     const controller = new AbortController();
-    setSynchronized(false);
+    setSyncedCompilation(undefined);
     const compilation = state.compilation;
     const commandIndex = session.runtimeIndex();
     void crypto.subtle
@@ -215,20 +216,20 @@ export function Preview({
             if (controller.signal.aborted) return;
             restoredBreakpoints.current = undefined;
           }
-          if (commandIndex !== 0) {
+          if (commandIndex !== 0 && !session.transport.showingTimelineFrame) {
             try {
               await bridge.current.seek(commandIndex, controller.signal);
             } catch (error) {
               if (!isUnpreparedPreviewPath(error)) throw error;
               if (controller.signal.aborted) return;
               // The scene is loaded at its entry; the cursor is on a route that hasn't been played.
-              setSynchronized(true);
+              setSyncedCompilation(compilation);
               fail(error);
               return;
             }
           }
           if (!controller.signal.aborted) {
-            setSynchronized(true);
+            setSyncedCompilation(compilation);
             setPreviewError(false);
             setStatus("Preview synchronized");
           }
@@ -289,6 +290,7 @@ export function Preview({
     return () => {
       stopCapture();
       stopSampler();
+      session.transport.suspendSampling();
     };
   }, [ready, synchronized, state.compilation, state.project, state.compiling, session]);
   useEffect(() => {

@@ -45,7 +45,7 @@ import "./integration.css";
 import { Preview, type PreviewSurfaceActions } from "../Preview";
 import { ArrowUp, ArrowDown, Copy, Trash2 } from "@haneoka/altair-ui-react";
 import { NativeInspector } from "../NativeInspector";
-import { NativeCommandPalette } from "../NativeCommandPalette";
+import { CommandBrowser } from "./CommandBrowser";
 import { adaptProseDeterministically } from "@haneoka/altair-plugin-prose";
 import { parseWebGalScene, editWebGalStatement } from "@haneoka/altair-plugin-webgal/codec";
 import { advCommandToAuthoredNode } from "@haneoka/altair-plugin-adv/documents";
@@ -548,7 +548,7 @@ export function AuthoringSession({
   const { i18n } = useStudioI18n();
   const [previewTools, setPreviewTools] = useState<HTMLDivElement | null>(null);
   const [previewActions, setPreviewActions] = useState<PreviewSurfaceActions | null>(null);
-  const [insertTarget, setInsertTarget] = useState<{ after: string | null }>();
+  const [addLibraryRequest, setAddLibraryRequest] = useState(0);
   const [inserted, setInserted] = useState<string>();
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const clearAssetSelection = useCallback(() => setSelectedAssetId(null), []);
@@ -878,16 +878,38 @@ export function AuthoringSession({
       </details>
     ));
   };
-  const insert = (sceneId: string, after: string | null) => {
+  /** Line of the statement holding `after`, or of the scene's last statement; 0 when the scene is empty. */
+  const statementLine = (sceneId: string, after: string | null) => {
     const entry = context(session).scenes.find((entry) => entry.scene.id === sceneId)!;
-    const root = after ? entry.scene.nodes.find((root) => nodes(root).some((node) => node.id === after)) : undefined;
-    const line = root ? (nativeStatements(entry.doc.text).find((statement) => statement.id === root.id)?.line ?? 1) : 1;
+    const root = after
+      ? entry.scene.nodes.find((root) => nodes(root).some((node) => node.id === after))
+      : entry.scene.nodes.at(-1);
+    const line = root ? (nativeStatements(entry.doc.text).find((statement) => statement.id === root.id)?.line ?? 0) : 0;
+    return { entry, line };
+  };
+  const insert = (sceneId: string, after: string | null) => {
+    const { entry, line } = statementLine(sceneId, after);
     if (session.getSnapshot().active !== entry.doc.path)
       void session
-        .activate(entry.doc.path, line)
-        .then(() => setInsertTarget({ after: root?.id ?? null }))
+        .activate(entry.doc.path, line || undefined)
+        .then(() => setAddLibraryRequest((value) => value + 1))
         .catch((error) => notify(String(error)));
-    else setInsertTarget({ after: root?.id ?? null });
+    else setAddLibraryRequest((value) => value + 1);
+  };
+  /** The add library inserts after the cursor line of the shown scene, opening that scene first when needed. */
+  const resolveInsertLine = async () => {
+    const selection = session.getSnapshot().authoringSelection;
+    const { entry, line } = statementLine(
+      active.scene.id,
+      selection?.sceneId === active.scene.id ? selection.cursor : null,
+    );
+    if (session.getSnapshot().active !== entry.doc.path) await session.activate(entry.doc.path, line || undefined);
+    return line;
+  };
+  const onCommandInserted = () => {
+    const current = context(session).scenes.find((entry) => entry.scene.id === active.scene.id)!;
+    const root = current.scene.nodes.find((node) => node.id === session.getSnapshot().selectedNodeId);
+    if (root) setInserted(nativeDialogueNodes(root)[0]?.id ?? root.id);
   };
   const pasted = (text: string) => {
     const current = context(session).scenes.find((entry) => entry.scene.id === active.scene.id)!;
@@ -969,6 +991,17 @@ export function AuthoringSession({
         }}
         onSelectionChange={(scene, lines, cursor, node) => session.setAuthoringSelection(scene, lines, cursor, node)}
         onInsert={insert}
+        addLibraryRequest={addLibraryRequest}
+        renderAddLibrary={(inserter, focusRequest) => (
+          <CommandBrowser
+            session={session}
+            inserter={inserter}
+            resolveLine={resolveInsertLine}
+            onInserted={onCommandInserted}
+            focusRequest={focusRequest}
+            notify={notify}
+          />
+        )}
         renderInspector={renderInspector}
         mediaDock={
           <ProjectMediaDock
@@ -1076,21 +1109,6 @@ export function AuthoringSession({
         }
         notify={notify}
       />
-      {insertTarget && (
-        <NativeCommandPalette
-          session={session}
-          after={insertTarget.after}
-          onClose={() => setInsertTarget(undefined)}
-          onInserted={() => {
-            const current = context(session).scenes.find((entry) => entry.scene.id === active.scene.id)!;
-            const root = current.scene.nodes.find((node) => node.id === session.getSnapshot().selectedNodeId);
-            if (root) {
-              const id = nativeDialogueNodes(root)[0]?.id ?? root.id;
-              setInserted(id);
-            }
-          }}
-        />
-      )}
     </>
   );
 }

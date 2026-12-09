@@ -224,58 +224,72 @@
     }
   }
 }
-@layer pages {
-  .author-workbench:has(> .route-monitor) .author-monitor-heading,
-  .author-workbench:has(> .route-monitor) .author-stage-bar,
-  .author-workbench:has(> .route-monitor) > .author-timeline,
-  .author-workbench:not(.has-timeline):has(> .route-monitor) > .author-work {
-    display: none;
-  }
-  .author-workbench:has(> .route-monitor) .author-monitor-header {
-    justify-content: flex-end;
-  }
-  .author-workbench > .author-sheet.route-monitor {
-    position: static;
-    grid-area: work;
-    align-self: stretch;
-    inline-size: 100%;
-    block-size: 100%;
-    min-block-size: 0;
-    max-block-size: 100%;
-    border-radius: var(--md-sys-shape-corner-medium);
-    box-shadow: none;
-    z-index: auto;
-    container-type: inline-size;
-  }
-  .author-workbench.has-timeline > .author-sheet.route-monitor {
-    grid-area: timeline;
-  }
-  .author-workbench > .route-monitor .author-sheet-surface {
-    block-size: 100%;
-  }
-  .route-monitor .author-sheet-title {
-    font-size: var(--md-sys-typescale-title-small-size);
-  }
-  .route-monitor .author-sheet-header {
-    padding: var(--md-sys-spacing-1) var(--md-sys-spacing-3);
+/*
+ * Docked inside the desk, the route monitor takes over the timeline area (or the properties
+ * column when the scene has no timeline). Unlayered so it outranks the desk's sheet sizing.
+ */
+.author-workbench:has(> .route-monitor) :is(.author-monitor-heading, .author-stage-bar),
+.author-workbench.has-timeline:has(> .route-monitor) > :is(.desk-timeline, .desk-split-timeline),
+.author-workbench:not(.has-timeline):has(> .route-monitor) > :is(.desk-inspector, .desk-split-right) {
+  display: none;
+}
+.author-workbench:has(> .route-monitor) .author-monitor-header {
+  justify-content: flex-end;
+}
+.author-workbench > .author-sheet.route-monitor {
+  position: static;
+  grid-area: inspector;
+  align-self: stretch;
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 0;
+  max-block-size: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  z-index: auto;
+  container-type: inline-size;
+}
+.author-workbench:not(.has-timeline):has(> .route-monitor) {
+  grid-template-columns: var(--desk-left) 4px minmax(0, 1fr) 4px minmax(var(--desk-right), 36%);
+}
+.author-workbench.has-timeline > .author-sheet.route-monitor {
+  grid-area: split-timeline / split-timeline / timeline / timeline;
+}
+.author-workbench > .route-monitor .author-sheet-surface {
+  block-size: 100%;
+}
+.route-monitor .author-sheet-header {
+  block-size: var(--desk-bar, 30px);
+  padding: 0 4px 0 10px;
+}
+.route-monitor :is(.route-monitor-setup, .route-monitor-trace) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-inline-size: 0;
+}
+@container (min-width: 680px) {
+  .route-monitor .route-monitor-body {
+    display: grid;
+    grid-template-columns: minmax(260px, 32%) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    flex: 1;
+    padding: 0 10px 6px;
   }
   .route-monitor :is(.route-monitor-setup, .route-monitor-trace) {
-    display: flex;
-    flex-direction: column;
-    gap: var(--md-sys-spacing-2);
-    min-inline-size: 0;
+    overflow: auto;
+    padding: 3px;
   }
-  @container (min-width: 680px) {
-    .route-monitor .route-monitor-body {
-      display: grid;
-      grid-template-columns: minmax(260px, 32%) minmax(0, 1fr);
-      grid-template-rows: minmax(0, 1fr);
-      flex: 1;
-      padding: 0 var(--md-sys-spacing-3) var(--md-sys-spacing-2);
-    }
-    .route-monitor :is(.route-monitor-setup, .route-monitor-trace) {
-      overflow: auto;
-      padding: var(--md-sys-spacing-1);
-    }
+}
+@media (max-width: 839px) {
+  .author-workbench > .author-sheet.route-monitor,
+  .author-workbench.has-timeline > .author-sheet.route-monitor {
+    grid-area: pane;
+    border-block-start: 1px solid var(--desk-line);
+  }
+  .author-workbench:has(> .route-monitor) :is(.desk-library, .desk-add, .desk-inspector, .desk-timeline) {
+    display: none !important;
   }
 }

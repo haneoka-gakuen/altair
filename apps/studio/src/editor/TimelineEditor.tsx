@@ -12,7 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { DockPanel, TimelineInspectorHost, TimelineToolbarHost, TimelineWorkspaceContext } from "./authoring/DockPanel";
+import { TimelineInspectorHost, TimelineToolbarHost, TimelineWorkspaceContext } from "./authoring/DockPanel";
 import { presentationTargets } from "@haneoka/altair-plugin-vega-preview/projection";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -27,32 +27,31 @@ import {
 import {
   ArrowDown,
   ArrowUp,
-  Camera,
   ChevronDown,
   Copy,
   Download,
-  Image,
   Plus,
   Import,
   Layers,
-  Library,
   Maximize,
-  Music,
   Settings2,
-  Smile,
-  Sparkles,
-  Star,
   NumberInput,
   StructuredTextInput,
   Trash2,
-  Type,
   Upload,
-  UserRound,
   X,
   ZoomIn,
   ZoomOut,
 } from "@haneoka/altair-ui-react";
-import { buildMediaAuthoredNode, collectProjectMedia, type ProjectMediaItem } from "./authoring/project-media";
+import {
+  InsertModeIcon,
+  LinkIcon,
+  MagnetIcon,
+  MarkerIcon,
+  OverwriteModeIcon,
+  SplitIcon,
+} from "./authoring/desk-icons";
+import { buildMediaAuthoredNode, collectProjectMedia } from "./authoring/project-media";
 import {
   parseAltairProjectDocument,
   parseAltairSceneDocument,
@@ -625,10 +624,11 @@ function CueInspectorDock({
 }) {
   const inspectorHost = useContext(TimelineInspectorHost);
   const workspace = useContext(TimelineWorkspaceContext);
-  const inspecting = Boolean(title);
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    workspace?.setCueInspecting(inspecting);
-  }, [workspace, inspecting]);
+    workspace?.setCueInspecting(Boolean(title), title, () => close.current());
+  }, [workspace, title]);
   useEffect(() => () => workspace?.setCueInspecting(false), [workspace]);
   if (!title) return null;
   if (!inspectorHost)
@@ -643,46 +643,8 @@ function CueInspectorDock({
         {children}
       </div>
     );
-  return createPortal(
-    <DockPanel title={title} onClose={onClose} className="author-cue-panel">
-      <div className="timeline-cue-inspector">{children}</div>
-    </DockPanel>,
-    inspectorHost,
-  );
-}
-
-type TrayCategory = "stage" | "characters" | "motion" | "dialogue" | "camera" | "effects" | "audio" | "media";
-
-const TRAY_CATEGORIES: ReadonlyArray<{ id: TrayCategory; label: string }> = [
-  { id: "stage", label: "Stage" },
-  { id: "characters", label: "Characters" },
-  { id: "motion", label: "Motion / Expression" },
-  { id: "dialogue", label: "Dialogue" },
-  { id: "camera", label: "Camera" },
-  { id: "effects", label: "Effects" },
-  { id: "audio", label: "Audio" },
-  { id: "media", label: "Project media" },
-];
-
-function TrayCategoryIcon({ category }: { category: TrayCategory }) {
-  switch (category) {
-    case "stage":
-      return <Image aria-hidden />;
-    case "characters":
-      return <UserRound aria-hidden />;
-    case "motion":
-      return <Smile aria-hidden />;
-    case "dialogue":
-      return <Type aria-hidden />;
-    case "camera":
-      return <Camera aria-hidden />;
-    case "effects":
-      return <Sparkles aria-hidden />;
-    case "audio":
-      return <Music aria-hidden />;
-    case "media":
-      return <Library aria-hidden />;
-  }
+  // The desk's properties panel supplies the header, so the clip fields arrive without a second title bar.
+  return createPortal(<div className="timeline-cue-inspector">{children}</div>, inspectorHost);
 }
 
 export function TimelineEditor({
@@ -709,8 +671,7 @@ export function TimelineEditor({
   const workspaceContext = useContext(TimelineWorkspaceContext);
   const workspaceContextRef = useRef(workspaceContext);
   workspaceContextRef.current = workspaceContext;
-  const [trayCategory, setTrayCategory] = useState<TrayCategory>("stage"),
-    [sourceSetup, setSourceSetup] = useState<"mediaClip" | "timelineRef" | null>(null),
+  const [sourceSetup, setSourceSetup] = useState<"mediaClip" | "timelineRef" | null>(null),
     [sourceChoice, setSourceChoice] = useState(""),
     [showImport, setShowImport] = useState(false),
     [source, setSource] = useState(""),
@@ -1296,7 +1257,20 @@ export function TimelineEditor({
         : definition!.initial();
     insertCue(child);
   };
-  const insertMediaAsset = (item: ProjectMediaItem) => insertCue(buildMediaAuthoredNode(item));
+  const quickInsertRef = useRef(quickInsert);
+  quickInsertRef.current = quickInsert;
+  const referenceCount = choices.length;
+  const canInsert = Boolean(sceneId);
+  useEffect(() => {
+    const register = workspaceContext?.registerInserter;
+    if (!register || !canInsert) return;
+    register({
+      references: referenceCount,
+      insert: (kind) =>
+        kind === "timelineRef" && referenceCount > 1 ? setSourceSetup("timelineRef") : quickInsertRef.current(kind),
+    });
+    return () => register(null);
+  }, [workspaceContext, canInsert, referenceCount]);
   const duplicateCue = (targetCue: TimelineCue) => {
     if (!sceneId || targetCue.trackLocked) return;
     const copies = run(() => duplicateNodes(session, sceneId, [targetCue.node.id]));
@@ -1533,44 +1507,14 @@ export function TimelineEditor({
       <div className="timeline-edit-group" role="toolbar" aria-label={tr("Timeline")}>
         <button
           type="button"
-          className="author-button timeline-toggle"
-          aria-pressed={snapping}
-          title={`${tr("Snap")} (N)`}
-          onClick={() => setSnapping((value) => !value)}
-        >
-          {tr("Snap")}
-        </button>
-        <button
-          type="button"
-          className="author-button timeline-toggle"
-          aria-pressed={linkedSelection}
-          title={`${tr("Linked selection")} (L)`}
-          onClick={() => setLinkedSelection((value) => !value)}
-        >
-          {tr("Linked selection")}
-        </button>
-        <div className="timeline-mode" role="radiogroup" aria-label={tr("Edit mode")}>
-          {(["overwrite", "insert"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              role="radio"
-              className="author-button timeline-toggle"
-              aria-checked={editMode === mode}
-              onClick={() => setEditMode(mode)}
-            >
-              {tr(mode === "overwrite" ? "Overwrite" : "Insert")}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          className="author-button timeline-toggle"
+          className="author-icon-button"
+          aria-label={tr("Split at playhead")}
           title={`${tr("Split at playhead")} (S)`}
+          aria-keyshortcuts="S"
           disabled={!bound || !displayCues.length}
           onClick={splitAtPlayhead}
         >
-          {tr("Split at playhead")}
+          <SplitIcon />
         </button>
         <button
           type="button"
@@ -1596,12 +1540,56 @@ export function TimelineEditor({
           type="button"
           className="author-icon-button"
           aria-label={tr("Add marker")}
-          title={tr("Add marker")}
+          title={`${tr("Add marker")} (M)`}
+          aria-keyshortcuts="M"
           disabled={!current}
           onClick={addMarkerAtPlayhead}
         >
-          <Star aria-hidden />
+          <MarkerIcon />
         </button>
+      </div>
+      <div className="timeline-view-group" role="toolbar" aria-label={tr("Timeline view")}>
+        <button
+          type="button"
+          className="author-icon-button"
+          aria-pressed={snapping}
+          aria-label={tr("Snap")}
+          title={`${tr("Snap")} (N)`}
+          aria-keyshortcuts="N"
+          onClick={() => setSnapping((value) => !value)}
+        >
+          <MagnetIcon />
+        </button>
+        <button
+          type="button"
+          className="author-icon-button"
+          aria-pressed={linkedSelection}
+          aria-label={tr("Linked selection")}
+          title={`${tr("Linked selection")} (L)`}
+          aria-keyshortcuts="L"
+          onClick={() => setLinkedSelection((value) => !value)}
+        >
+          <LinkIcon />
+        </button>
+        <div className="timeline-mode" role="radiogroup" aria-label={tr("Edit mode")}>
+          {(["overwrite", "insert"] as const).map((mode) => {
+            const label = tr(mode === "overwrite" ? "Overwrite" : "Insert");
+            return (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                className="author-icon-button"
+                aria-checked={editMode === mode}
+                aria-label={label}
+                title={label}
+                onClick={() => setEditMode(mode)}
+              >
+                {mode === "overwrite" ? <OverwriteModeIcon /> : <InsertModeIcon />}
+              </button>
+            );
+          })}
+        </div>
         <DropdownMenu.Root dir={i18n.dir()}>
           <DropdownMenu.Trigger asChild>
             <button
@@ -2823,7 +2811,8 @@ export function TimelineEditor({
               </fieldset>
             </CueInspectorDock>
           </div>
-          <section className="timeline-insert-tray" aria-label={tr("Timeline insert tray")}>
+          {sourceSetup && (
+          <div className="timeline-source-setup">
             {sourceSetup === "mediaClip" && (
               <div className="timeline-media-setup" role="region" aria-label={tr("Media clip")}>
                 <label>
@@ -2916,206 +2905,8 @@ export function TimelineEditor({
                 </button>
               </div>
             )}
-            <div className="timeline-insert-categories" role="tablist" aria-label={tr("Command categories")}>
-              {TRAY_CATEGORIES.map((entry) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={trayCategory === entry.id}
-                  className="timeline-tray-tab"
-                  onClick={() => setTrayCategory(entry.id)}
-                >
-                  <TrayCategoryIcon category={entry.id} />
-                  <span>{tr(entry.label)}</span>
-                </button>
-              ))}
-            </div>
-            <div
-              className="timeline-insert-items"
-              role="tabpanel"
-              aria-label={tr(TRAY_CATEGORIES.find((entry) => entry.id === trayCategory)!.label)}
-            >
-              {(() => {
-                const commandItems = (names: readonly string[]) =>
-                  names.flatMap((name) => {
-                    const def = nativeCommands.find((item) => item.name === name);
-                    return def ? [{ id: def.name, label: def.label, run: () => quickInsert(def.name) }] : [];
-                  });
-                if (trayCategory === "media") {
-                  return (
-                    <>
-                      {projectMedia.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          className="timeline-insert-chip"
-                          title={item.subtitle}
-                          onClick={() => insertMediaAsset(item)}
-                        >
-                          {item.thumbUrl ? (
-                            <img className="timeline-insert-thumb" src={item.thumbUrl} alt="" loading="lazy" />
-                          ) : (
-                            <Plus aria-hidden />
-                          )}
-                          <span>{item.label}</span>
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        className="timeline-insert-chip"
-                        aria-expanded={sourceSetup === "mediaClip"}
-                        onClick={() => setSourceSetup((cur) => (cur === "mediaClip" ? null : "mediaClip"))}
-                      >
-                        <Plus aria-hidden />
-                        <span>{tr("Media clip")}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="timeline-insert-chip"
-                        onClick={() => quickInsert("audioClip")}
-                      >
-                        <Plus aria-hidden />
-                        <span>{tr("Audio clip")}</span>
-                      </button>
-                      {choices.length > 0 && (
-                        <button
-                          type="button"
-                          className="timeline-insert-chip"
-                          onClick={() =>
-                            choices.length > 1
-                              ? setSourceSetup((cur) => (cur === "timelineRef" ? null : "timelineRef"))
-                              : quickInsert("timelineRef")
-                          }
-                        >
-                          <Plus aria-hidden />
-                          <span>{tr("Timeline reference")}</span>
-                        </button>
-                      )}
-                      {onImportFiles && (
-                        <button type="button" className="timeline-insert-chip" onClick={onImportFiles}>
-                          <Upload aria-hidden />
-                          <span>{tr("Import files")}</span>
-                        </button>
-                      )}
-                      {onServerAssets && (
-                        <button type="button" className="timeline-insert-chip" onClick={onServerAssets}>
-                          <Download aria-hidden />
-                          <span>{tr("Import from server")}</span>
-                        </button>
-                      )}
-                    </>
-                  );
-                }
-                const entries =
-                  trayCategory === "stage"
-                    ? [
-                        ...commandItems(["Stage", "Still", "Frame", "StageEnv", "FadeIn", "FadeOut"]),
-                        { id: "storyTitle", label: tr("Story title"), run: () => quickInsert("storyTitle") },
-                        { id: "mediaClip", label: tr("Media clip"), run: () => quickInsert("mediaClip") },
-                      ]
-                    : trayCategory === "characters"
-                      ? commandItems([
-                          "Character",
-                          "In",
-                          "Out",
-                          "Costume",
-                          "MoveToLeft",
-                          "MoveToRight",
-                          "MoveToUp",
-                          "MoveToDown",
-                          "MoveToForward",
-                          "MoveToBack",
-                          "MoveToDirection",
-                          "Forward",
-                          "Back",
-                          "Angle",
-                        ])
-                      : trayCategory === "motion"
-                        ? commandItems([
-                            "Motion",
-                            "Expression",
-                            "Look",
-                            "LookTarget",
-                            "MotionLoop",
-                            "EyeBlink",
-                            "Pause",
-                            "Resume",
-                          ])
-                        : trayCategory === "dialogue"
-                          ? [
-                              ...commandItems(["Talk"]),
-                              { id: "dialogue", label: tr("Dialogue visibility"), run: () => quickInsert("dialogue") },
-                              ...commandItems([
-                                "Wait",
-                                "Delay",
-                                "CancelDelay",
-                                "Location",
-                                "Subtitles",
-                                "TalkWindow",
-                                "ChatWindow",
-                                "ChatTalk",
-                                "ChatStamp",
-                                "ChatTyping",
-                                "ChatRead",
-                              ]),
-                            ]
-                          : trayCategory === "camera"
-                            ? [
-                                {
-                                  id: "propertyClip",
-                                  label: tr("Camera keyframes"),
-                                  run: () => quickInsert("propertyClip"),
-                                },
-                                ...commandItems([
-                                  "Focus",
-                                  "Zoom",
-                                  "Pan",
-                                  "PanV2",
-                                  "Tilt",
-                                  "Pedestal",
-                                  "Track",
-                                  "Role",
-                                  "DoF",
-                                  "CameraShake",
-                                ]),
-                              ]
-                            : trayCategory === "effects"
-                              ? [
-                                  {
-                                    id: "adjustment",
-                                    label: tr("Adjustment layer"),
-                                    run: () => quickInsert("adjustment"),
-                                  },
-                                  { id: "mask", label: tr("Layer mask"), run: () => quickInsert("mask") },
-                                  ...commandItems([
-                                    "Effect",
-                                    "PostEffect",
-                                    "Flash",
-                                    "Shake",
-                                    "Brightness",
-                                    "Alpha",
-                                    "RimLight",
-                                  ]),
-                                ]
-                              : [
-                                  { id: "audioClip", label: tr("Audio clip"), run: () => quickInsert("audioClip") },
-                                  ...commandItems(["Bgm", "Se", "Voice", "SoundVolume"]),
-                                ];
-                return entries.map((entry) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    className="timeline-insert-chip"
-                    onClick={entry.run}
-                  >
-                    <Plus aria-hidden />
-                    <span>{entry.label}</span>
-                  </button>
-                ));
-              })()}
-            </div>
-          </section>
+          </div>
+          )}
         </>
       )}
       {(issue || scrubIssue) && (
