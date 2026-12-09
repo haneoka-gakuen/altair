@@ -20,6 +20,7 @@ import {
   insertNodes,
   moveStatement,
   removeNodes,
+  findNode,
 } from "./model/edit-commands";
 import { COMMAND_LIBRARY_PATH } from "./command-library";
 import { authoredError, validateAuthoredDocument } from "./validation";
@@ -308,7 +309,7 @@ export class EditorSession {
     const scene = workspace.scenes.find((row) => row.id === sceneId);
     if (!this.editorHost || !scene) throw new Error(tr("Select a timeline to preview"));
     const inferred = inferredSceneTimeline(scene);
-    const definition = scene.nodes.find((node) => node.id === nodeId && node.arguments.libraryOnly === true);
+    const definition = findNode(scene.nodes, nodeId);
     const source = definition ?? inferred;
     if (!source || source.id !== nodeId) throw new Error(tr("Select a timeline to preview"));
     const timing = createTimelineTimingContext(workspace);
@@ -328,7 +329,7 @@ export class EditorSession {
     };
     const sampled = sampleGroup({ ...source, arguments: { ...source.arguments, libraryOnly: false } });
     const nodes = definition
-      ? scene.nodes.map((node) => node === definition ? sampled : node)
+      ? scene.nodes.map((node) => findNode([node], nodeId) ? sampled : node)
       : [sampled, ...scene.nodes.slice(source.children?.length ?? 0)];
     const project = this.editorHost.compileDocuments({
       ...workspace,

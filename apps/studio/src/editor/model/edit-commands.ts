@@ -122,8 +122,7 @@ export class SceneDraft {
   readonly timing: TimelineTimingContext;
   readonly sceneId: string;
   text: string;
-  private readonly inferredId: string | undefined;
-  private materialised: string | undefined;
+  private inferredId: string | undefined;
   private manifest: DocumentChange | undefined;
 
   constructor(
@@ -156,14 +155,9 @@ export class SceneDraft {
     return parseAltairSceneDocument(this.text);
   }
 
-  /** The id a timeline has in this draft; the automatic timeline is renamed when it is materialised. */
-  resolve(timelineId: string): string {
-    return timelineId === this.inferredId ? (this.materialised ?? timelineId) : timelineId;
-  }
-
   /** The current state of a timeline, including the automatic one. */
   read(timelineId: string): AltairAuthoredNode {
-    const id = this.resolve(timelineId);
+    const id = timelineId;
     const scene = this.scene;
     const node = id === this.inferredId ? inferredSceneTimeline(scene) : findNode(scene.nodes, id);
     if (!node || !isTimeline(node)) throw Error(tr("Timeline command is missing"));
@@ -174,17 +168,17 @@ export class SceneDraft {
     timelineId: string,
     update: (timeline: AltairAuthoredNode, timing: TimelineTimingContext) => AltairAuthoredNode,
   ): void {
-    const id = this.resolve(timelineId);
+    const id = timelineId;
     if (id === this.inferredId) {
       const inferred = inferredSceneTimeline(this.scene);
       if (!inferred || inferred.id !== id) throw Error(tr("Timeline command is missing"));
       const plan = this.session.planTimelineGroup(
         this.text,
         inferred.children!.map((node) => node.id),
-        (timeline) => update(timeline, this.timing),
+        (timeline) => update({ ...timeline, id }, this.timing),
       );
       this.text = plan.text;
-      this.materialised = plan.group.id;
+      this.inferredId = undefined;
       return;
     }
     if (!findNode(this.scene.nodes, id)) throw Error(tr("Timeline command is missing"));

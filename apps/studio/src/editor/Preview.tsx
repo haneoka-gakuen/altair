@@ -273,11 +273,6 @@ export function Preview({
         if (current.compilation !== compilation || audition.current?.getSnapshot().owned)
           throw new Error(tr("Preview is busy"));
         if (current.preview?.playing) await bridge.current.pause(signal);
-        const compiledScene = snapshot.project!.scenes.find((scene) => scene.id === compilation.sceneId);
-        if (compiledScene?.commands.some((command) => command.id === commandId)) {
-          await bridge.current.sampleTimeline(mappingFor(commandId, true).mapping.commandIndex, seconds, signal, undefined, monitorAudio, session.transport.getSnapshot().previewWidth);
-          return;
-        }
         let library = librarySources.get(commandId);
         if (!library) {
           library = session.prepareTimelineSampleSource(compilation.sceneId, commandId);
@@ -310,7 +305,7 @@ export function Preview({
     });
   }, [session, ready, synchronized, state.compiling, state.error, auditionOwned, status]);
   useEffect(() => {
-    if (!ready || !synchronized || !state.compilation || auditionOwned || routeMonitorOpen) return;
+    if (!ready || !synchronized || !state.compilation || state.compiling || auditionOwned || routeMonitorOpen) return;
     const controller = new AbortController();
     const seek = async (id: string, play: boolean) => {
       const source = state.project?.scenes.find((scene) => scene.id === state.compilation!.sceneId);
@@ -362,12 +357,12 @@ export function Preview({
       start: () => navigate(() => bridge.current.runScene(0, controller.signal)),
       stop: () => navigate(() => bridge.current.pause(controller.signal)),
     });
-    if (state.selectedNodeId) void navigate(() => seek(state.selectedNodeId!, false));
+    if (!session.transport.restoreFrame() && state.selectedNodeId) void navigate(() => seek(state.selectedNodeId!, false));
     return () => {
       controller.abort();
       unregister();
     };
-  }, [session, ready, synchronized, state.compilation, state.project, auditionOwned, routeMonitorOpen]);
+  }, [session, ready, synchronized, state.compilation, state.project, state.compiling, auditionOwned, routeMonitorOpen]);
   const detach = () => {
     if (restoreWindow.current) {
       restoreWindow.current();

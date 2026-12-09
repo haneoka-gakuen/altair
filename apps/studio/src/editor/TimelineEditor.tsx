@@ -793,10 +793,16 @@ export function TimelineEditor({
   }, [scene, nested]);
   useEffect(() => setNested([]), [sceneId]);
   const enteredTimeline = nestedPath.at(-1);
-  const overview = !enteredTimeline && !preferred && !scoped.length ? inferred : undefined;
+  const savedSequence = allTimelines.length === 1 && allTimelines[0]?.arguments.inferredSequence === true
+    ? allTimelines[0] : undefined;
+  const overview = !enteredTimeline && !preferred && !scoped.length ? inferred ?? savedSequence : undefined;
   const ownsSelection = (node: AltairAuthoredNode): boolean =>
     node.id === selectionId || Boolean(node.children?.some(ownsSelection));
-  const current = enteredTimeline ?? preferred ?? (selectionId ? timelines.find(ownsSelection) : undefined)
+  const selectedGroup = savedSequence && overview === savedSequence && selectionId
+    ? savedSequence.children?.find((child) => isTimeline(child) && !child.arguments.title &&
+        (!child.extensions?.["haneoka.authoring.explicit"] || child.children?.length === 1) && ownsSelection(child))
+    : undefined;
+  const current = enteredTimeline ?? preferred ?? selectedGroup ?? (selectionId ? timelines.find(ownsSelection) : undefined)
     ?? overview ?? timelines.find((node) => node.id === state.selectedNodeId) ?? timelines[0] ?? inferred;
   const viewTimeline = overview ?? current;
   useSyncExternalStore(session.transport.subscribe, () => {
@@ -2520,7 +2526,7 @@ export function TimelineEditor({
                       <NumberInput
                         min={scopeStart}
                         step="0.01"
-                        value={cue.atSeconds + scopeStart}
+                        value={Number((cue.atSeconds + scopeStart).toFixed(4))}
                         onCommit={(value) =>
                           value >= scopeStart && sceneId && current &&
                           run(() =>
@@ -2545,7 +2551,7 @@ export function TimelineEditor({
                         min={minimumDuration}
                         step={minimumDuration || 0.01}
                         disabled={!durationField(cue.node)}
-                        value={cue.durationSeconds}
+                        value={Number(cue.durationSeconds.toFixed(4))}
                         onCommit={(value) =>
                           value >= minimumDuration && sceneId && current &&
                           run(() => trimClip(session, sceneId, current.id, cue.node.id, "end", cue.atSeconds + value, editMode, holds.get(cue.node.id)))}

@@ -53,7 +53,7 @@ export class PreviewTransport {
   private readonly positions = new Map<string, number>();
   private loop: SampleLoop | undefined;
   private sampled = false;
-  private compilation: unknown;
+  private readonly sampledTimelines = new Set<string>();
   private frame = 0;
   private clock: { startedAt?: number; origin: number } | undefined;
   private readonly unsubscribe: () => void;
@@ -88,13 +88,13 @@ export class PreviewTransport {
     const running = Boolean(snapshot.preview?.playing);
     if (running && this.clock) this.stopClock();
     this.publish({ ready, running });
-    if (ready && snapshot.compilation !== this.compilation) {
-      this.compilation = snapshot.compilation;
-      if (this.state.target && this.sampled && !this.clock && !running) {
-        const seconds = this.state.seconds;
-        requestAnimationFrame(() => this.sample(seconds));
-      }
-    }
+  }
+
+  /** Repaint only after the new preview provider has accepted the edited scene. */
+  restoreFrame(): boolean {
+    if (!this.sampled || !this.state.target) return false;
+    if (!this.clock && !this.state.running && this.state.ready) this.sample(this.state.seconds);
+    return true;
   }
 
   /** Binds the playhead to the timeline on screen; pass `null` when no timeline is shown. */
@@ -113,7 +113,10 @@ export class PreviewTransport {
       this.positions.set(current.timelineId, this.state.seconds);
       this.stopClock();
       this.cancelSampling();
-      if (this.sampled) this.session.clearTimelineSample();
+      if (this.sampled) {
+        this.sampledTimelines.add(current.timelineId);
+        this.session.clearTimelineSample();
+      }
       this.sampled = false;
     }
     if (!target) {
@@ -128,6 +131,10 @@ export class PreviewTransport {
         ? { start: 0, repeat: false }
         : { ...previous, ...(previous.end === undefined ? {} : { end: Math.min(previous.end, target.duration) }) };
     this.publish({ target, range, seconds: Math.min(target.duration, Math.max(0, remembered ?? 0)) });
+    if (current?.timelineId !== target.timelineId && this.sampledTimelines.has(target.timelineId)) {
+      this.sampled = true;
+      this.restoreFrame();
+    }
   }
 
   /** Moves the playhead and shows that frame. Never changes the selection. */
@@ -280,6 +287,7 @@ export class PreviewTransport {
   }
 
   releaseStage() {
+    if (this.state.target) this.sampledTimelines.delete(this.state.target.timelineId);
     this.stopClock();
     this.cancelSampling();
     if (this.sampled) this.session.clearTimelineSample();
