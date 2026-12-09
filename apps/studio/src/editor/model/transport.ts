@@ -11,6 +11,8 @@ export interface TransportTarget {
 }
 
 export interface TransportSnapshot {
+  readonly previewWidth: number;
+  readonly range: { start: number; end?: number; repeat: boolean };
   readonly target: TransportTarget | null;
   /** Playhead position inside `target`. Independent of the selection. */
   readonly seconds: number;
@@ -37,6 +39,8 @@ interface SampleLoop {
  */
 export class PreviewTransport {
   private state: TransportSnapshot = {
+    previewWidth: 640,
+    range: { start: 0, repeat: false },
     target: null,
     seconds: 0,
     scrubbing: false,
@@ -68,7 +72,11 @@ export class PreviewTransport {
   private publish(patch: Partial<TransportSnapshot>) {
     const next = { ...this.state, ...patch };
     next.playing = next.scrubbing || next.running;
-    if (Object.keys(next).every((key) => next[key as keyof TransportSnapshot] === this.state[key as keyof TransportSnapshot]))
+    if (
+      Object.keys(next).every(
+        (key) => next[key as keyof TransportSnapshot] === this.state[key as keyof TransportSnapshot],
+      )
+    )
       return;
     this.state = next;
     for (const listener of this.listeners) listener();
@@ -112,8 +120,14 @@ export class PreviewTransport {
       this.publish({ target: null, seconds: 0, scrubbing: false, error: "" });
       return;
     }
-    const remembered = current?.timelineId === target.timelineId ? this.state.seconds : this.positions.get(target.timelineId);
-    this.publish({ target, seconds: Math.min(target.duration, Math.max(0, remembered ?? 0)) });
+    const remembered =
+      current?.timelineId === target.timelineId ? this.state.seconds : this.positions.get(target.timelineId);
+    const previous = this.state.range;
+    const range =
+      current?.timelineId !== target.timelineId || previous.start >= target.duration
+        ? { start: 0, repeat: false }
+        : { ...previous, ...(previous.end === undefined ? {} : { end: Math.min(previous.end, target.duration) }) };
+    this.publish({ target, range, seconds: Math.min(target.duration, Math.max(0, remembered ?? 0)) });
   }
 
   /** Moves the playhead and shows that frame. Never changes the selection. */
@@ -136,6 +150,29 @@ export class PreviewTransport {
     );
   }
 
+  markRange(action: "in" | "out" | "repeat" | "clear"): void {
+    const { target, range, seconds } = this.state;
+    if (!target) return;
+    if (action === "clear") this.publish({ range: { start: 0, repeat: false } });
+    if (action === "repeat") this.publish({ range: { ...range, repeat: !range.repeat } });
+    if (action === "in" && seconds < target.duration)
+      this.publish({
+        range: {
+          start: seconds,
+          repeat: range.repeat,
+          ...(range.end && range.end > seconds ? { end: range.end } : {}),
+        },
+      });
+    if (action === "out" && seconds > 0)
+      this.publish({ range: { start: range.start < seconds ? range.start : 0, end: seconds, repeat: range.repeat } });
+  }
+
+  setPreviewWidth(previewWidth: number): void {
+    if (this.state.previewWidth === previewWidth) return;
+    this.publish({ previewWidth });
+    if (this.state.target) this.seek(this.state.seconds);
+  }
+
   seekStart(): void {
     this.seek(0);
   }
@@ -153,7 +190,13 @@ export class PreviewTransport {
     }
     if (!this.state.ready || this.clock) return;
     const frame = 1 / target.frameRate;
-    const origin = this.state.seconds >= target.duration - frame ? 0 : this.state.seconds;
+    const range = this.state.range;
+    const origin =
+      range.repeat && (this.state.seconds < range.start || this.state.seconds >= (range.end ?? target.duration) - frame)
+        ? range.start
+        : this.state.seconds >= target.duration - frame
+          ? 0
+          : this.state.seconds;
     if (this.state.running) void this.session.pausePreview();
     this.clock = { origin };
     this.publish({ scrubbing: true, seconds: origin, error: "" });
@@ -167,6 +210,15 @@ export class PreviewTransport {
         return;
       }
       const elapsed = Math.max(0, now - clock.startedAt) / 1000;
+      const range = this.state.range;
+      const end = range.end ?? bound.duration;
+      if (range.repeat && end > range.start && clock.origin + elapsed >= end) {
+        this.clock = { origin: range.start };
+        this.publish({ seconds: range.start });
+        this.sample(range.start);
+        this.frame = requestAnimationFrame(tick);
+        return;
+      }
       const seconds = Math.min(bound.duration, clock.origin + elapsed);
       if (seconds >= bound.duration || seconds - this.state.seconds >= 1 / bound.frameRate) {
         this.publish({ seconds });
@@ -192,31 +244,31 @@ export class PreviewTransport {
 
   /** Manual story playback from the start of the scene. */
   restartStory(): void {
-    this.leaveSample();
+    this.releaseStage();
     void this.session.restartPreview();
   }
 
   /** Manual story playback continuing from the runtime's current command. */
   resumeStory(): void {
-    this.leaveSample();
+    this.releaseStage();
     void this.session.resumePreview();
   }
 
   /** Manual story playback from a statement. */
   runFrom(nodeId: string): void {
-    this.leaveSample();
+    this.releaseStage();
     void this.session.previewAt(nodeId, true);
   }
 
   /** Shows the runtime state at a statement without starting playback. */
   cue(nodeId: string): void {
-    this.leaveSample();
+    this.releaseStage();
     void this.session.previewAt(nodeId, false);
   }
 
   /** Shows the runtime state at a command index of the compiled story. */
   cueIndex(index: number): void {
-    this.leaveSample();
+    this.releaseStage();
     void this.session.seekPreview(index);
   }
 
@@ -227,7 +279,7 @@ export class PreviewTransport {
     this.listeners.clear();
   }
 
-  private leaveSample() {
+  releaseStage() {
     this.stopClock();
     this.cancelSampling();
     if (this.sampled) this.session.clearTimelineSample();
@@ -264,7 +316,8 @@ export class PreviewTransport {
           const clock = this.clock;
           await this.session.sampleTimeline(target.timelineId, time, loop.controller.signal, Boolean(clock));
           if (clock && clock === this.clock && clock.startedAt === undefined) clock.startedAt = performance.now();
-          if (!loop.controller.signal.aborted && loop.pending === undefined && this.state.error) this.publish({ error: "" });
+          if (!loop.controller.signal.aborted && loop.pending === undefined && this.state.error)
+            this.publish({ error: "" });
         } catch (error) {
           if (loop.controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) continue;
           this.stopClock();

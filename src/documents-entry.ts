@@ -1,6 +1,7 @@
 export * from "./documents.js";
 export {
   createTimelineTimingContext,
+  cutTimelineNode,
   isTimedDialogue,
   isTimelineReference,
   listReusableTimelines,

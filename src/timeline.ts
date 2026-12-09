@@ -1,5 +1,6 @@
 import {
   ADV_DIALOGUE_TIMING,
+  chatTypingUnitSeconds,
   advAutoPlayReadDelaySeconds,
   autoPlayIntervalSeconds,
   formatVegaSubRip,
@@ -154,9 +155,12 @@ function trackIdentity(
   const namedTrack = typeof args.trackName === "string" && Boolean(args.trackName.trim());
   if (namedTrack || (trackStates && Object.hasOwn(trackStates, trackId))) return { trackId, trackName, audioOnly };
   if (isTimedDialogue(node)) return { trackId: "auto:Dialogue", trackName: "Dialogue", audioOnly };
-  const actorTrackName = plugin === "haneoka.altair-adv" && Object.hasOwn(actorTrackNames, name)
-    ? name === "Motion" && args.expressionName && !args.motionName ? "Expression" : actorTrackNames[name]
-    : undefined;
+  const actorTrackName =
+    plugin === "haneoka.altair-adv" && Object.hasOwn(actorTrackNames, name)
+      ? name === "Motion" && args.expressionName && !args.motionName
+        ? "Expression"
+        : actorTrackNames[name]
+      : undefined;
   if (named && actorTrackName)
     return {
       trackId: `auto:actor:${encodeURIComponent(named)}:${actorTrackName}`,
@@ -205,10 +209,9 @@ export function timelineCommandBlocksFollowing(node: AltairAuthoredNode): boolea
   return !(node.arguments.noWait ?? original?.noWait) && !(node.arguments.parallel ?? original?.parallel);
 }
 
-export function timelineDialogueAdvance(node: AltairAuthoredNode):
-  | { kind: "immediate" }
-  | { kind: "fixed"; seconds: number }
-  | { kind: "estimated" } {
+export function timelineDialogueAdvance(
+  node: AltairAuthoredNode,
+): { kind: "immediate" } | { kind: "fixed"; seconds: number } | { kind: "estimated" } {
   const original = record(node.extensions?.fields);
   if (node.arguments.noWait ?? original?.noWait) return { kind: "immediate" };
   const fixed = seconds(node.arguments.advanceAfterSeconds ?? original?.advanceAfterSeconds, -1);
@@ -296,10 +299,16 @@ export function timelineCueDuration(node: AltairAuthoredNode, context: TimelineT
   const args = node.arguments;
   const original = record(node.extensions?.fields);
   if (node.disabled) return 0;
+  const cut = editWindow(node);
+  if (cut) return cut.durationSeconds;
   if (isTimedDialogue(node)) {
     const advance = timelineDialogueAdvance(node);
     if (advance.kind === "immediate") return 0;
     return advance.kind === "fixed" ? advance.seconds : estimatedDialogueSeconds(node, context);
+  }
+  if (node.type.plugin === "haneoka.altair-adv" && node.type.name === "ChatTyping") {
+    const text = localizedText(args.text ?? original?.text, context.locale).replace(/<[^>]*>/gu, "");
+    return [...text].reduce((time, unit) => time + chatTypingUnitSeconds(unit), 0);
   }
   if (node.type.plugin === "haneoka.altair-adv" && node.type.name === "Voice") {
     const refs = Array.isArray(args.voiceRefs) ? args.voiceRefs : [];
@@ -344,7 +353,7 @@ export function timelineCueDuration(node: AltairAuthoredNode, context: TimelineT
   }
   if (node.type.plugin === "haneoka.altair") {
     if (node.type.name === "timeline") {
-      return Math.max(seconds(args.durationSeconds), ...resolveTimelineCues(node, context).map(cueEnd));
+      return Math.max(seconds(args.durationSeconds), ...resolveTimelineCues(node, context).map(sequenceEnd));
     }
     if (node.type.name === "propertyClip") return seconds(record(args.clip)?.durationSeconds);
   }
@@ -357,7 +366,8 @@ export function timelineCueDuration(node: AltairAuthoredNode, context: TimelineT
     ["Still", "Frame", "PostEffect", "CameraShake"].includes(node.type.name)
   ) {
     const key = node.type.name === "Still" ? "transitionDuration" : "fadeDuration";
-    const raw = Array.isArray(original?.params) ? original.params[0] : undefined;
+    const params = args.params ?? original?.params;
+    const raw = Array.isArray(params) ? params[0] : undefined;
     const duration = seconds(Number(args[key] ?? original?.[key] ?? raw));
     if (duration > 0) return duration + seconds(args.delaySeconds ?? original?.delaySeconds);
   }
@@ -372,6 +382,11 @@ export function timelineCueDuration(node: AltairAuthoredNode, context: TimelineT
 }
 
 const cueEnd = (cue: ResolvedTimelineCue) => cue.atSeconds + cue.durationSeconds;
+// A sustained effect has an editable lifetime but its original dispatch takes no story time.
+const sequenceEnd = (cue: ResolvedTimelineCue) => {
+  const cut = record(cue.node.extensions?.timelineCut);
+  return cut?.held ? Math.max(0, cue.atSeconds - seconds(cut.offsetSeconds)) : cueEnd(cue);
+};
 
 export function timelineInstanceWindow(instance: AltairAuthoredNode, sourceSeconds: number) {
   const {
@@ -631,8 +646,183 @@ export function projectClipAnimationWindow(
   };
 }
 
+// The authored command remains editable. Every cut refers to the original clock,
+// including a cut made inside an already trimmed or nested clip.
+function editWindow(node: AltairAuthoredNode) {
+  const value = record(node.extensions?.timelineCut);
+  if (!value) return;
+  const { sourceId, sourceSeconds, offsetSeconds, durationSeconds } = value;
+  if (
+    typeof sourceId !== "string" ||
+    typeof sourceSeconds !== "number" ||
+    typeof offsetSeconds !== "number" ||
+    typeof durationSeconds !== "number" ||
+    ![sourceSeconds, offsetSeconds, durationSeconds].every(Number.isFinite) ||
+    sourceSeconds <= 0 ||
+    offsetSeconds < 0 ||
+    durationSeconds <= 0 ||
+    offsetSeconds + durationSeconds > sourceSeconds + 1e-6
+  )
+    throw new Error("Invalid timeline source window");
+  return { sourceId, sourceSeconds, offsetSeconds, durationSeconds, held: value.held === true };
+}
+
+export function cutTimelineNode(
+  node: AltairAuthoredNode,
+  sourceSeconds: number,
+  offset: number,
+  durationSeconds: number,
+  sourceId = node.id,
+  held = false,
+): AltairAuthoredNode {
+  const previous = editWindow(node);
+  const offsetSeconds = Math.max(0, (previous?.offsetSeconds ?? 0) + offset);
+  const window = {
+    sourceId: previous?.sourceId ?? sourceId,
+    sourceSeconds: previous?.sourceSeconds ?? sourceSeconds,
+    offsetSeconds,
+    durationSeconds,
+    ...(previous?.held || held ? { held: true } : {}),
+  };
+  const result = { ...node, extensions: { ...node.extensions, timelineCut: window } };
+  editWindow(result);
+  return result;
+}
+
+function originalNode(node: AltairAuthoredNode): AltairAuthoredNode {
+  const { timelineCut: _, ...extensions } = node.extensions ?? {};
+  return { ...node, extensions };
+}
+
+// Joining unchanged adjacent pieces before execution keeps a single tween,
+// voice, random seed and initial pose. Links into either piece retain their time.
+export function playbackCues(group: AltairAuthoredNode, context: TimelineTimingContext) {
+  const cues = resolveTimelineCues(group, context);
+  const origins = new Map<string, ResolvedTimelineCue>();
+  const aliases = new Map<string, { head: ResolvedTimelineCue; start: number; end: number }>();
+  const result: ResolvedTimelineCue[] = [];
+  const signature = (cue: ResolvedTimelineCue) => {
+    const ids = new Map<string, number>();
+    const index = (node: AltairAuthoredNode) => {
+      ids.set(node.id, ids.size);
+      node.children?.forEach(index);
+    };
+    index(cue.node);
+    return JSON.stringify(
+      [cue.trackId, cue.role, cue.trackGain, cue.playbackMuted, cue.playbackAudioMuted, originalNode(cue.node)],
+      (key, value) =>
+        ["id", "nodeId", "cueId", "linkedMediaId"].includes(key) && ids.has(value) ? ids.get(value) : value,
+    );
+  };
+  for (const cue of cues) {
+    const cut = editWindow(cue.node);
+    if (!cut) {
+      result.push(cue);
+      continue;
+    }
+    const head = origins.get(cut.sourceId);
+    const previous = head && editWindow(head.node);
+    if (
+      head &&
+      previous &&
+      Math.abs(cueEnd(head) - cue.atSeconds) < 1e-6 &&
+      Math.abs(previous.offsetSeconds + previous.durationSeconds - cut.offsetSeconds) < 1e-6 &&
+      previous.sourceSeconds === cut.sourceSeconds &&
+      signature(head) === signature(cue)
+    ) {
+      aliases.set(cue.node.id, { head, start: head.durationSeconds, end: head.durationSeconds + cue.durationSeconds });
+      head.durationSeconds += cue.durationSeconds;
+      head.node = cutTimelineNode(head.node, previous.sourceSeconds, 0, head.durationSeconds);
+      continue;
+    }
+    const first = { ...cue };
+    origins.set(cut.sourceId, first);
+    aliases.set(cue.node.id, { head: first, start: 0, end: cue.durationSeconds });
+    result.push(first);
+  }
+  return result.map((cue) => {
+    const anchor = cue.anchor;
+    const target = anchor && aliases.get(anchor.nodeId);
+    if (!anchor || !target) return cue;
+    if (cue.track.followPrevious && editWindow(target.head.node)?.held)
+      return {
+        ...cue,
+        anchor: { nodeId: target.head.node.id, point: "start" as const, offsetSeconds: anchor.offsetSeconds },
+      };
+    const offset = target[anchor.point];
+    const end = anchor.point === "end" && Math.abs(offset - target.head.durationSeconds) < 1e-6;
+    return {
+      ...cue,
+      anchor: {
+        nodeId: target.head.node.id,
+        point: end ? ("end" as const) : ("start" as const),
+        offsetSeconds: anchor.offsetSeconds + (end ? 0 : offset),
+      },
+    };
+  });
+}
+
+export function projectEditedNode(
+  node: AltairAuthoredNode,
+  context: TimelineTimingContext,
+): AltairAuthoredNode | undefined {
+  const cut = editWindow(node);
+  if (!cut) return node;
+  if (cut.offsetSeconds === 0 && Math.abs(cut.durationSeconds - cut.sourceSeconds) < 1e-6) return originalNode(node);
+  return projectCut(node, cut, 0, cut.durationSeconds, 1, false, context, 0, cut.durationSeconds, false);
+}
+
+function projectCut(
+  node: AltairAuthoredNode,
+  cut: NonNullable<ReturnType<typeof editWindow>>,
+  into: number,
+  until: number,
+  rate: number,
+  before: boolean,
+  context: TimelineTimingContext,
+  elapsed: number,
+  remaining: number,
+  interrupted: boolean,
+) {
+  const original = originalNode(node);
+  const start = cut.offsetSeconds + into;
+  const end = cut.offsetSeconds + until;
+  const partial = before && end < cut.sourceSeconds - 1e-6;
+  const projected = transformWindowCue(
+    { node: original, durationSeconds: cut.sourceSeconds },
+    start,
+    end,
+    rate,
+    before,
+    context,
+    cut.offsetSeconds + elapsed,
+    remaining,
+    interrupted || partial,
+  );
+  if (!projected && !before && until > into) {
+    // A window lying entirely inside a delayed start still occupies time.
+    return {
+      id: node.id,
+      type: { plugin: "haneoka.altair-adv", name: "Delay" },
+      schemaVersion: 1,
+      arguments: { duration: (until - into) / rate },
+    };
+  }
+  if (!projected || node.type.name !== "CameraShake") return projected;
+  return {
+    ...projected,
+    extensions: {
+      ...projected.extensions,
+      fields: {
+        ...record(projected.extensions?.fields),
+        timelineShakeSeed: cut.sourceId,
+      },
+    },
+  };
+}
+
 function transformWindowCue(
-  cue: ResolvedTimelineCue,
+  cue: Pick<ResolvedTimelineCue, "node" | "durationSeconds">,
   into: number,
   until: number,
   rate: number,
@@ -646,6 +836,9 @@ function transformWindowCue(
     args = node.arguments,
     original = record(node.extensions?.fields) ?? {};
   const duration = Math.max(0, (until - into) / rate);
+  const cut = editWindow(node);
+  if (cut)
+    return projectCut(node, cut, into, until, rate, before, context, elapsedBefore, remainingInInstance, interrupted);
   const unsupported = () => {
     throw new Error(`Cannot seek or retime ${node.type.name} (${node.id}) inside this timeline window`);
   };
@@ -934,7 +1127,19 @@ function transformWindowCue(
       },
     };
   }
-  if (nativeChatPointCommands.has(node.type.name) && (before || cue.durationSeconds === 0)) {
+  if (node.type.name === "ChatTyping" && !before) {
+    return {
+      ...node,
+      extensions: {
+        ...node.extensions,
+        fields: {
+          ...original,
+          timelineSourceWindow: { offsetSeconds: into, durationSeconds: duration, playbackRate: rate },
+        },
+      },
+    };
+  }
+  if (nativeChatPointCommands.has(node.type.name)) {
     if (!before) return node;
     return {
       ...node,
@@ -956,7 +1161,7 @@ function projectTimelineWindow(
 ): AltairAuthoredNode {
   const children: AltairAuthoredNode[] = [];
   const tracks: JsonObject[] = [];
-  const sourceCues = resolveTimelineCues(source, context).sort((a, b) => a.atSeconds - b.atSeconds);
+  const sourceCues = playbackCues(source, context).sort((a, b) => a.atSeconds - b.atSeconds);
   const clipEnds = new Map<string, number>();
   const clipStops = new Set<string>();
   const shakeReplacements = new Map<string, number>();
@@ -1389,7 +1594,10 @@ export function resolveTimelineCues(
       durationSeconds: timelineCueDuration(child, childContext),
       track,
       ...(anchor ? { anchor } : {}),
-      ...(!child.disabled && isTimedDialogue(child) && timelineDialogueAdvance(child).kind === "estimated"
+      ...(!child.disabled &&
+      !editWindow(child) &&
+      isTimedDialogue(child) &&
+      timelineDialogueAdvance(child).kind === "estimated"
         ? { estimated: true }
         : {}),
     };
@@ -1433,7 +1641,9 @@ export function resolveTimelineCues(
       if (!group.length) throw new Error("Missing linked timeline cue");
       group.forEach(resolve);
       const boundary =
-        cue.anchor.point === "end" ? Math.max(...group.map(cueEnd)) : Math.min(...group.map((item) => item.atSeconds));
+        cue.anchor.point === "end"
+          ? Math.max(...group.map(cue.track.followPrevious ? sequenceEnd : cueEnd))
+          : Math.min(...group.map((item) => item.atSeconds));
       cue.atSeconds = boundary + cue.anchor.offsetSeconds;
     }
     visiting.delete(cue);

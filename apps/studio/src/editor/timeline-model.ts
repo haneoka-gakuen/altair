@@ -1,6 +1,7 @@
 import { resizePropertyClip } from "./property-clip";
 import type { AltairAuthoredNode, AltairCommandGroup, AltairSceneDocument, JsonObject } from "@haneoka/altair";
 import {
+  cutTimelineNode,
   isTimedDialogue,
   isTimelineReference,
   resolveTimelineInstance,
@@ -293,7 +294,10 @@ export function durationField(node: AltairAuthoredNode): { key: string; scale: n
   const key = definition?.fields.find((field) =>
     ["duration", "fadeDuration", "transitionDuration"].includes(field.key),
   )?.key;
-  return key ? { key, scale: 1 } : undefined;
+  if (key) return { key, scale: 1 };
+  if (node.type.plugin === "haneoka.altair-adv" && ["Voice", "Movie", "Timeline", "Flash", "Se", "CameraShake", "Effect", "Motion", "ChatTyping", "MotionLoop", "Clip", "Subtitles", "StageEnv", "Bgm"].includes(node.type.name))
+    return { key: "duration", scale: 1 };
+  return undefined;
 }
 
 export const cueDuration = timelineCueDuration;
@@ -407,6 +411,32 @@ export function inferredSceneTimeline(scene: AltairSceneDocument): AltairAuthore
   return createTimeline(children, true, id);
 }
 
+/** Display dispatch-only native effects up to their replacement, without inserting a wait. */
+export function heldSceneCues(cues: readonly TimelineCue[], end: number): TimelineCue[] {
+  const stops = new Map<string, number>();
+  const durations = new Map<string, number>();
+  for (const cue of [...cues].sort((a, b) => b.atSeconds - a.atSeconds)) {
+    const { node } = cue;
+    if (node.disabled || cue.playbackMuted || node.type.plugin !== "haneoka.altair-adv") continue;
+    const kind = node.type.name;
+    if (!["Motion", "MotionLoop", "Effect", "StageEnv", "Bgm", "Clip", "Subtitles"].includes(kind)) continue;
+    const args = node.arguments;
+    const fields = node.extensions?.fields;
+    const original = fields && typeof fields === "object" && !Array.isArray(fields) ? fields : {};
+    const params = args.params ?? original.params;
+    const subject = kind === "StageEnv" ? String(Array.isArray(params) ? params[0] : "")
+      : ["Motion", "MotionLoop", "Effect"].includes(kind) ? String(args.targetName ?? original.targetName ?? args.target ?? "") : "";
+    const key = kind + "/" + subject;
+    const stop = stops.get(key) ?? end;
+    stops.set(key, cue.atSeconds);
+    if (cue.durationSeconds || stop <= cue.atSeconds) continue;
+    if (kind === "Bgm" && !args.bgmRef && !original.bgm) continue;
+    if (kind === "Clip" && !args.videoRef && !original.video && !original.clip) continue;
+    durations.set(node.id, stop - cue.atSeconds);
+  }
+  return cues.map((cue) => durations.has(cue.node.id) ? { ...cue, durationSeconds: durations.get(cue.node.id)!, estimated: true } : cue);
+}
+
 export function sceneTrackCues(group: AltairAuthoredNode, context: TimelineTimingContext) {
   const owners = new Map<string, { timeline: AltairAuthoredNode; start: number }>();
   const roots = resolveTimelineCues(group, context);
@@ -492,6 +522,7 @@ export function positionCue(
   duration?: number,
   role?: "lifetime" | "event",
   context?: TimelineTimingContext,
+  cutSourceId?: string,
 ): AltairAuthoredNode {
   if (
     !Number.isFinite(atSeconds) ||
@@ -510,6 +541,16 @@ export function positionCue(
     const leftEdge =
       Math.abs(atSeconds - moved.atSeconds) > 0.0005 && Math.abs(atSeconds + duration - endOf(moved)) < 0.001;
     const trimOffset = leftEdge ? atSeconds - moved.atSeconds : 0;
+    const native = child.type.plugin === "haneoka.altair-adv";
+    const sourceCut = native || isTimeline(child) || (child.type.plugin === "haneoka.altair" && child.type.name === "propertyClip");
+    const saved = child.extensions?.timelineCut;
+    if (sourceCut && (saved || (cutSourceId && moved.durationSeconds > 0 && duration < moved.durationSeconds))) {
+      const window = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : undefined;
+      const offset = Number(window?.offsetSeconds ?? 0) + trimOffset;
+      if (offset >= -0.000001 && offset + duration <= Number(window?.sourceSeconds ?? moved.durationSeconds) + 0.000001 && duration > 0)
+        return cutTimelineNode(child, moved.durationSeconds, trimOffset, duration, cutSourceId ?? child.id);
+      if (window) throw Error(tr("Invalid cue timing"));
+    }
     const trimAppearance = (fields: JsonObject) =>
       projectMediaAppearanceWindow(fields, moved.durationSeconds, trimOffset, 1, duration);
     if (isTimelineReference(child)) {
@@ -633,6 +674,19 @@ export function linkTimelineCue(
   return rippleTimelineFollowing(cues, next, id, context);
 }
 
+export function restoreCueSource(node: AltairAuthoredNode, id: string, context?: TimelineTimingContext): AltairAuthoredNode {
+  const cues = timelineCues(node, context);
+  const cue = cues.find((entry) => entry.node.id === id);
+  if (!cue?.node.extensions?.timelineCut) return node;
+  if (cue.trackLocked) throw Error(tr("This track is locked"));
+  const children = node.children?.map((child) => {
+    if (child.id !== id) return child;
+    const { timelineCut: _, ...extensions } = child.extensions ?? {};
+    return { ...child, extensions };
+  });
+  return rippleTimelineFollowing(cues, { ...node, children }, id, context);
+}
+
 export function clearCueDurationOverride(
   node: AltairAuthoredNode,
   id: string,
@@ -640,12 +694,13 @@ export function clearCueDurationOverride(
 ): AltairAuthoredNode {
   const cues = timelineCues(node, context);
   const cue = cues.find(({ node: child }) => child.id === id);
-  if (!cue || !isTimedDialogue(cue.node) || !Object.hasOwn(cue.node.arguments, "advanceAfterSeconds")) return node;
+  if (!cue || !isTimedDialogue(cue.node) || (!Object.hasOwn(cue.node.arguments, "advanceAfterSeconds") && !cue.node.extensions?.timelineCut)) return node;
   if (cue.trackLocked) throw Error(tr("This track is locked"));
   const children = node.children?.map((child) => {
     if (child.id !== id) return child;
     const { advanceAfterSeconds: _, ...args } = child.arguments;
-    return { ...child, arguments: args };
+    const { timelineCut: _cut, ...extensions } = child.extensions ?? {};
+    return { ...child, arguments: args, extensions };
   });
   return rippleTimelineFollowing(cues, { ...node, children }, id, context);
 }

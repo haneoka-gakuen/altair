@@ -1,5 +1,6 @@
 import { RuntimeDebugger } from "./RuntimeDebugger";
 import { VideoExport } from "./VideoExport";
+import { RouteMonitorPanel } from "./RouteMonitor";
 import { tr } from "./i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Pause, Play, RotateCcw, StepForward, Maximize2, ExternalLink } from "@haneoka/altair-ui-react";
@@ -19,7 +20,7 @@ import type { VegaPreviewBreakpoint } from "@haneoka/altair-preview-client";
 import { storyCommandAtoms } from "@haneoka/altair-plugin-vega-preview/projection";
 import { VEGA_ADV_OPCODE, VEGA_SYSTEM_OPCODE } from "@haneoka/vega-protocol";
 import { createPortal } from "react-dom";
-import { Bug } from "@haneoka/altair-ui-react";
+import { Bug, Workflow } from "@haneoka/altair-ui-react";
 import { TaskSheet } from "./authoring/TaskSheet";
 function isUnpreparedPreviewPath(error: unknown): boolean {
   const detail = error instanceof Error ? error.message : String(error);
@@ -37,6 +38,7 @@ export interface PreviewSurfaceActions {
   detach(): void;
   fullscreen(): void;
   openDebugger(): void;
+  openRouteMonitor(): void;
 }
 
 export function Preview({
@@ -71,6 +73,10 @@ export function Preview({
     restoredBreakpoints.current = breakpoints;
     setRevision((value) => value + 1);
   }, []);
+  const [routeMonitorOpen, setRouteMonitorOpen] = useState(false);
+  useEffect(() => {
+    if (routeMonitorOpen) session.transport.releaseStage();
+  }, [routeMonitorOpen, session]);
   const [debuggerOpen, setDebuggerOpen] = useState(false);
   const [previewError, setPreviewError] = useState(false);
   const fail = (error: unknown) => {
@@ -269,18 +275,19 @@ export function Preview({
         if (current.preview?.playing) await bridge.current.pause(signal);
         const compiledScene = snapshot.project!.scenes.find((scene) => scene.id === compilation.sceneId);
         if (compiledScene?.commands.some((command) => command.id === commandId)) {
-          await bridge.current.sampleTimeline(mappingFor(commandId, true).mapping.commandIndex, seconds, signal, undefined, monitorAudio);
+          await bridge.current.sampleTimeline(mappingFor(commandId, true).mapping.commandIndex, seconds, signal, undefined, monitorAudio, session.transport.getSnapshot().previewWidth);
           return;
         }
         let library = librarySources.get(commandId);
         if (!library) {
           library = session.prepareTimelineSampleSource(compilation.sceneId, commandId);
+          librarySources.clear();
           librarySources.set(commandId, library);
           void library.catch(() => librarySources.delete(commandId));
         }
         const { commandIndex, story } = await library;
         signal.throwIfAborted();
-        await bridge.current.sampleTimeline(commandIndex, seconds, signal, { id: commandId, story }, monitorAudio);
+        await bridge.current.sampleTimeline(commandIndex, seconds, signal, { id: commandId, story }, monitorAudio, session.transport.getSnapshot().previewWidth);
       },
       clear: () => bridge.current.clearTimelineSample(),
     });
@@ -303,7 +310,7 @@ export function Preview({
     });
   }, [session, ready, synchronized, state.compiling, state.error, auditionOwned, status]);
   useEffect(() => {
-    if (!ready || !synchronized || !state.compilation || auditionOwned) return;
+    if (!ready || !synchronized || !state.compilation || auditionOwned || routeMonitorOpen) return;
     const controller = new AbortController();
     const seek = async (id: string, play: boolean) => {
       const source = state.project?.scenes.find((scene) => scene.id === state.compilation!.sceneId);
@@ -360,7 +367,7 @@ export function Preview({
       controller.abort();
       unregister();
     };
-  }, [session, ready, synchronized, state.compilation, state.project, auditionOwned]);
+  }, [session, ready, synchronized, state.compilation, state.project, auditionOwned, routeMonitorOpen]);
   const detach = () => {
     if (restoreWindow.current) {
       restoreWindow.current();
@@ -417,6 +424,22 @@ export function Preview({
   };
   const videoExportOpenRef = useRef<(() => void) | null>(null);
   const [videoState, setVideoState] = useState({ recording: false, replaying: false, disabled: true });
+  const exportReady = ready && synchronized && !state.compiling && !auditionOwned;
+  // The route monitor and the video export each load their own route player; only one may own the stage.
+  const routeMonitorReady = exportReady && !editingTransform && !videoState.recording && !videoState.replaying;
+  const routeMonitor = routeMonitorOpen
+    ? createPortal(
+        <RouteMonitorPanel
+          session={session}
+          bridge={bridge.current}
+          ready={routeMonitorReady}
+          connection={revision}
+          restorePreview={restoreExportPreview}
+          onClose={() => setRouteMonitorOpen(false)}
+        />,
+        mount.current?.closest(".author-workbench") ?? document.body,
+      )
+    : null;
   useEffect(() => {
     if (editingTransform || auditionOwned) restoreWindow.current?.();
   }, [editingTransform, auditionOwned]);
@@ -443,6 +466,7 @@ export function Preview({
       fullscreen: () =>
         void mount.current?.requestFullscreen().catch((error) => actionCallbacksRef.current.fail(error)),
       openDebugger: () => setDebuggerOpen(true),
+      openRouteMonitor: () => setRouteMonitorOpen(true),
     });
   }, [
     surfaceOnly,
@@ -485,7 +509,7 @@ export function Preview({
                 bridge={bridge.current}
                 session={session}
                 restorePreview={restoreExportPreview}
-                ready={ready && synchronized && !state.compiling && !auditionOwned}
+                ready={exportReady && !routeMonitorOpen}
                 onError={fail}
               />
               {!hasActionsCallback && (
@@ -524,6 +548,15 @@ export function Preview({
                   >
                     <Bug aria-hidden />
                   </button>
+                  <button
+                    className="author-icon-button"
+                    aria-label={tr("routeMonitor.title")}
+                    title={tr("routeMonitor.title")}
+                    aria-pressed={routeMonitorOpen}
+                    onClick={() => setRouteMonitorOpen((open) => !open)}
+                  >
+                    <Workflow aria-hidden />
+                  </button>
                 </>
               )}
               <StageTransformEditor
@@ -546,6 +579,7 @@ export function Preview({
             </>,
             toolsMount,
           )}
+        {routeMonitor}
       </>
     );
   return (
@@ -584,12 +618,23 @@ export function Preview({
       <div className="preview-toolbar">
         {!compact && (
           <VideoExport
+            onStateChange={setVideoState}
             bridge={bridge.current}
             session={session}
             restorePreview={restoreExportPreview}
-            ready={ready && synchronized && !state.compiling && !auditionOwned}
+            ready={exportReady && !routeMonitorOpen}
             onError={fail}
           />
+        )}
+        {!compact && (
+          <button
+            aria-label={tr("routeMonitor.title")}
+            title={tr("routeMonitor.title")}
+            aria-pressed={routeMonitorOpen}
+            onClick={() => setRouteMonitorOpen((open) => !open)}
+          >
+            <Workflow size={14} />
+          </button>
         )}
         <button
           disabled={!ready || !synchronized || state.compiling || editingTransform || auditionOwned}
@@ -654,6 +699,7 @@ export function Preview({
           />
         </>
       )}
+      {routeMonitor}
     </section>
   );
 }

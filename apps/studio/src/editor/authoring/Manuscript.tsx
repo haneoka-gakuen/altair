@@ -319,7 +319,37 @@ export function AuthoringWorkspace(props: AuthoringWorkspaceProps) {
     props.sceneTimeline || props.timeline ? "scene" : null,
   );
   const transport = props.transport;
-  const clock = useSyncExternalStore(transport.subscribe, transport.getSnapshot);
+  const monitorRoot = useRef<HTMLDivElement>(null);
+  const monitor = useRef<Window | null>(null);
+  const range = useSyncExternalStore(transport.subscribe, () => transport.getSnapshot().range);
+  const hasTimeline = useSyncExternalStore(transport.subscribe, () => !!transport.getSnapshot().target);
+  useEffect(() => () => monitor.current?.close(), []);
+  const openMonitor = () => {
+    const root = monitorRoot.current;
+    if (!root) return;
+    if (monitor.current && !monitor.current.closed) return monitor.current.focus();
+    const popup = window.open("", "_blank", "popup,width=960,height=540");
+    if (!popup) { notify?.(t("Preview window was blocked")); return; }
+    monitor.current = popup;
+    popup.document.title = t("Timeline monitor");
+    popup.document.body.style.cssText = "margin:0;background:black";
+    const canvas = popup.document.createElement("canvas");
+    canvas.style.cssText = "display:block;width:100vw;height:100vh;object-fit:contain";
+    popup.document.body.append(canvas);
+    const paint = () => {
+      const frame = root.querySelector<HTMLCanvasElement>("canvas.vega-timeline-frame");
+      if (!frame) { canvas.width = 0; return; }
+      if (canvas.width !== frame.width) canvas.width = frame.width;
+      if (canvas.height !== frame.height) canvas.height = frame.height;
+      canvas.getContext("2d")?.drawImage(frame, 0, 0);
+    };
+    const observer = new MutationObserver(paint);
+    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-seconds"] });
+    popup.addEventListener("pagehide", () => { observer.disconnect(); monitor.current = null; }, { once: true });
+    paint();
+    if (!root.querySelector(".vega-timeline-frame")) transport.seek(transport.getSnapshot().seconds);
+  };
+  const previewWidth = useSyncExternalStore(transport.subscribe, () => transport.getSnapshot().previewWidth);
   const [cueInspecting, setCueInspecting] = useState(false);
   const [inspectorHost, setInspectorHost] = useState<HTMLDivElement | null>(null);
   const [timelineHeight, setTimelineHeight] = useState(50);
@@ -579,9 +609,10 @@ export function AuthoringWorkspace(props: AuthoringWorkspaceProps) {
     }
     if (isTextTarget(target)) return;
     const row = target.closest<HTMLElement>("[data-line]");
+    if (monitorRoot.current?.parentElement?.querySelector(":scope > .route-monitor")) return;
     if (event.key === " " && !target.closest("button, a, summary")) {
       event.preventDefault();
-      if (clock.target) transport.toggle();
+      if (transport.getSnapshot().target) transport.toggle();
       else if (model.playback.playing) bridge.stop();
       else bridge.resume();
     } else if (mod && event.key.toLowerCase() === "z") {
@@ -760,6 +791,27 @@ export function AuthoringWorkspace(props: AuthoringWorkspaceProps) {
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="editor-file-menu" align="end" sideOffset={6}>
+          {hasTimeline && <>
+            <DropdownMenu.Item disabled={previewActions?.detached} onSelect={openMonitor}>{t("Timeline monitor")}</DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => transport.markRange("in")}>{t("Mark in")} ({range.start.toFixed(2)} s)　I</DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => transport.markRange("out")}>{t("Mark out")}{range.end !== undefined && " (" + range.end.toFixed(2) + " s)"}　O</DropdownMenu.Item>
+            <DropdownMenu.CheckboxItem checked={range.repeat} onSelect={() => transport.markRange("repeat")}>
+              {t("Loop range")}　R
+              <DropdownMenu.ItemIndicator className="editor-menu-indicator"><Check size={14} aria-hidden /></DropdownMenu.ItemIndicator>
+            </DropdownMenu.CheckboxItem>
+            <DropdownMenu.Item onSelect={() => transport.markRange("clear")}>{t("Clear range")}</DropdownMenu.Item>
+            <DropdownMenu.Separator />
+          </>}
+          <DropdownMenu.Label>{t("Preview resolution")}</DropdownMenu.Label>
+          <DropdownMenu.RadioGroup value={String(previewWidth)} onValueChange={(value) => transport.setPreviewWidth(Number(value))}>
+            {[320, 640, 1280, 1920].map((width) => (
+              <DropdownMenu.RadioItem key={width} value={String(width)}>
+                <span>{width} px</span>
+                <DropdownMenu.ItemIndicator className="editor-menu-indicator"><Check size={14} aria-hidden /></DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
+          <DropdownMenu.Separator />
           <DropdownMenu.CheckboxItem checked={director} onSelect={() => setDirector((value) => !value)}>
             <span>{t("authoring.director")}</span>
             <DropdownMenu.ItemIndicator className="editor-menu-indicator">
@@ -811,6 +863,9 @@ export function AuthoringWorkspace(props: AuthoringWorkspaceProps) {
               </DropdownMenu.Item>
               <DropdownMenu.Item onSelect={() => previewActions.openDebugger()}>
                 {t("Preview debugger")}
+              </DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => previewActions.openRouteMonitor()}>
+                {t("routeMonitor.title")}
               </DropdownMenu.Item>
             </>
           )}
@@ -1398,6 +1453,7 @@ export function AuthoringWorkspace(props: AuthoringWorkspaceProps) {
       </div>
 
       <div
+        ref={monitorRoot}
         className="author-companion"
         data-has-panel={!panelCollapsed && (Boolean(sheet && sheet.kind !== "paste") || selected.length > 0 || cueInspecting || hasAssetInspector)}
       >

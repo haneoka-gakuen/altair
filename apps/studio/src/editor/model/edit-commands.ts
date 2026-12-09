@@ -1,6 +1,7 @@
 import {
   cloneAltairNodeGroup,
   createTimelineTimingContext,
+  cutTimelineNode,
   parseAltairProjectDocument,
   parseAltairSceneDocument,
   serializeAltairDocument,
@@ -336,7 +337,10 @@ export function anchoredFollowers(cues: readonly TimelineCue[], ids: Iterable<st
 
 /** Drops clips that already follow another moving clip, so the move is not applied twice. */
 function independentOf<T extends { readonly id: string }>(cues: readonly TimelineCue[], moves: readonly T[]): T[] {
-  const followers = anchoredFollowers(cues, moves.map((move) => move.id));
+  const followers = anchoredFollowers(
+    cues,
+    moves.map((move) => move.id),
+  );
   return moves.filter((move) => !followers.has(move.id));
 }
 
@@ -408,6 +412,21 @@ function rippleRow(
   return { ...group, arguments: { ...group.arguments, tracks } };
 }
 
+function materializeHold(
+  group: AltairAuthoredNode,
+  id: string,
+  duration: number | undefined,
+  timing: TimelineTimingContext,
+) {
+  if (!duration || timelineCues(group, timing).find((cue) => cue.node.id === id)?.durationSeconds !== 0) return group;
+  return {
+    ...group,
+    children: group.children?.map((node) =>
+      node.id === id ? cutTimelineNode(node, duration, 0, duration, id, true) : node,
+    ),
+  };
+}
+
 /** Splits a resizable cue at `seconds`; returns the timeline and the id of the new right-hand cue. */
 function splitCueIn(
   group: AltairAuthoredNode,
@@ -423,8 +442,8 @@ function splitCueIn(
   const clone = cloneAltairNodeGroup([cue.node], sceneId, sceneId)[0]!;
   const laneId = typeof cue.track.laneId === "string" ? cue.track.laneId : undefined;
   let next = placeCue(group, clone, cue.atSeconds, laneId);
-  next = positionCue(next, clone.id, seconds, end - seconds, cue.role, timing);
-  next = positionCue(next, id, cue.atSeconds, seconds - cue.atSeconds, undefined, timing);
+  next = positionCue(next, clone.id, seconds, end - seconds, cue.role, timing, id);
+  next = positionCue(next, id, cue.atSeconds, seconds - cue.atSeconds, undefined, timing, id);
   const children = [...next.children!];
   const tail = children.pop()!;
   children.splice(children.findIndex((child) => child.id === id) + 1, 0, tail);
@@ -432,11 +451,18 @@ function splitCueIn(
   const right = tracks.pop()!;
   for (const [index, track] of tracks.entries()) {
     const anchor = track.anchor;
-    if (anchor && typeof anchor === "object" && !Array.isArray(anchor) && anchor.nodeId === id && anchor.point === "end")
+    if (
+      anchor &&
+      typeof anchor === "object" &&
+      !Array.isArray(anchor) &&
+      anchor.nodeId === id &&
+      anchor.point === "end"
+    )
       tracks[index] = { ...track, anchor: { ...anchor, nodeId: clone.id } };
   }
   tracks.splice(tracks.findIndex((track) => track.nodeId === id) + 1, 0, {
     ...right,
+    ...(cue.track.cueId ? {} : { anchor: { nodeId: id, point: "end", offsetSeconds: 0 } }),
     ...(cue.track.cueId ? { cueId: cue.track.cueId } : {}),
   });
   return { group: { ...next, children, arguments: { ...next.arguments, tracks } }, tail: clone.id };
@@ -467,11 +493,27 @@ function clearRange(
     if (!durationField(current.node)) continue;
     if (current.atSeconds < start && endOf(current) > end) {
       const split = splitCueIn(next, cue.node.id, end, sceneId, timing);
-      next = positionCue(split.group, cue.node.id, current.atSeconds, start - current.atSeconds, undefined, timing);
+      next = positionCue(
+        split.group,
+        cue.node.id,
+        current.atSeconds,
+        start - current.atSeconds,
+        undefined,
+        timing,
+        cue.node.id,
+      );
     } else if (current.atSeconds < start) {
-      next = positionCue(next, cue.node.id, current.atSeconds, start - current.atSeconds, undefined, timing);
+      next = positionCue(
+        next,
+        cue.node.id,
+        current.atSeconds,
+        start - current.atSeconds,
+        undefined,
+        timing,
+        cue.node.id,
+      );
     } else {
-      next = positionCue(next, cue.node.id, end, endOf(current) - end, undefined, timing);
+      next = positionCue(next, cue.node.id, end, endOf(current) - end, undefined, timing, cue.node.id);
     }
   }
   return next;
@@ -628,7 +670,8 @@ export function insertGroup(session: EditorSession, sceneId: string, after: stri
 
 function byTimeline<T extends { readonly timelineId: string }>(items: readonly T[]) {
   const groups = new Map<string, T[]>();
-  for (const item of items) (groups.get(item.timelineId) ?? groups.set(item.timelineId, []).get(item.timelineId)!).push(item);
+  for (const item of items)
+    (groups.get(item.timelineId) ?? groups.set(item.timelineId, []).get(item.timelineId)!).push(item);
   return groups;
 }
 
@@ -673,8 +716,10 @@ export function trimClip(
   edge: "start" | "end",
   seconds: number,
   mode: EditMode,
+  heldDuration?: number,
 ): void {
   editTimeline(session, sceneId, timelineId, (timeline, timing) => {
+    timeline = materializeHold(timeline, id, heldDuration, timing);
     const cue = timelineCues(timeline, timing).find((item) => item.node.id === id);
     if (!cue) throw Error(tr("Timeline command is missing"));
     if (!durationField(cue.node)) throw Error(tr("Invalid cue timing"));
@@ -683,8 +728,8 @@ export function trimClip(
     const start = Math.min(Math.max(0, seconds), end - 0.001);
     let next =
       edge === "start"
-        ? positionCue(timeline, id, start, end - start, undefined, timing)
-        : positionCue(timeline, id, cue.atSeconds, Math.max(0.001, seconds - cue.atSeconds), undefined, timing);
+        ? positionCue(timeline, id, start, end - start, undefined, timing, id)
+        : positionCue(timeline, id, cue.atSeconds, Math.max(0.001, seconds - cue.atSeconds), undefined, timing, id);
     if (mode === "insert" && edge === "end") {
       const trimmed = timelineCues(next, timing).find((item) => item.node.id === id)!;
       return rippleRow(next, row, end, endOf(trimmed) - end, new Set([id]), timing);
@@ -698,19 +743,42 @@ export function trimClip(
 export function splitClips(
   session: EditorSession,
   sceneId: string,
-  targets: readonly { readonly timelineId: string; readonly ids: readonly string[]; readonly seconds: number }[],
+  targets: readonly {
+    readonly timelineId: string;
+    readonly ids: readonly string[];
+    readonly seconds: number;
+    readonly holds?: ReadonlyMap<string, number>;
+  }[],
 ): string[] {
   const tails: string[] = [];
   transact(session, sceneId, (draft) => {
     for (const target of targets)
       draft.timeline(target.timelineId, (timeline, timing) => {
         let next = timeline;
+        const right = new Map<string, string>();
+        const links = new Map(timelineCues(timeline, timing).map((cue) => [cue.node.id, cue]));
         for (const id of target.ids) {
-          const split = splitCueIn(next, id, target.seconds, sceneId, timing);
-          next = split.group;
-          if (split.tail) tails.push(split.tail);
+          const source = materializeHold(next, id, target.holds?.get(id), timing);
+          const split = splitCueIn(source, id, target.seconds, sceneId, timing);
+          if (split.tail) {
+            next = split.group;
+            tails.push(split.tail);
+            right.set(id, split.tail);
+          }
         }
-        return next;
+        const originals = new Map([...right].map(([id, tail]) => [tail, links.get(id)!]));
+        const children = next.children?.map((child) => {
+          const media = originals.get(child.id)?.node.arguments.linkedMediaId;
+          const linkedMediaId = typeof media === "string" ? right.get(media) : undefined;
+          return linkedMediaId ? { ...child, arguments: { ...child.arguments, linkedMediaId } } : child;
+        });
+        const tracks = (next.arguments.tracks as JsonObject[]).map((track) => {
+          const original = originals.get(String(track.nodeId));
+          const anchor = original?.anchor;
+          const parent = anchor?.point === "start" ? right.get(anchor.nodeId) : undefined;
+          return parent ? { ...track, anchor: { nodeId: parent, point: "start", offsetSeconds: 0 } } : track;
+        });
+        return { ...next, children, arguments: { ...next.arguments, tracks } };
       });
   });
   return tails;
@@ -815,7 +883,10 @@ export function snapSeconds(
 ): { seconds: number; target?: number } {
   let best: number | undefined;
   for (const candidate of candidates)
-    if (Math.abs(candidate - seconds) <= threshold && (best === undefined || Math.abs(candidate - seconds) < Math.abs(best - seconds)))
+    if (
+      Math.abs(candidate - seconds) <= threshold &&
+      (best === undefined || Math.abs(candidate - seconds) < Math.abs(best - seconds))
+    )
       best = candidate;
   return best === undefined ? { seconds } : { seconds: best, target: best };
 }

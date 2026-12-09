@@ -2030,9 +2030,13 @@ export class EditorSession {
             signal: this.lifetimeSignal,
           });
     if (this.state.project !== project) throw new Error(tr("The project changed while preparing the export"));
+    const prompts = routePrompts(project, compilation);
     return {
       story: compilation === visible ? compilation.story : this.previewResources.hydrate(compilation.story),
-      choices: compileRouteAnswers(route, routePrompts(project, compilation)),
+      choices: compileRouteAnswers(route, prompts),
+      project,
+      compilation,
+      prompts,
     };
   }
   runtimeIndex(line = this.state.line): number {

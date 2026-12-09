@@ -5,7 +5,8 @@ import {
   nativeTimelineAsset,
   timelineAssetWithShakeSeeds,
   nativeTimelineCueDispatchesImmediately,
-  resolveTimelineCues,
+  playbackCues,
+  projectEditedNode,
   timelinePlaybackNode,
   timelineCueDuration,
   timelineInstanceWindow,
@@ -359,6 +360,10 @@ export class AltairDocumentRegistry {
       renderOrder?: number,
     ): StoryProjectCommand[] => {
       if (node.disabled) return [];
+      if (node.extensions?.timelineCut) {
+        const projected = projectEditedNode(node, timing);
+        return projected ? lowerNode(projected, scene, renderOrder) : [];
+      }
       if (node.type.plugin === "haneoka.altair" && node.schemaVersion !== 1)
         throw new Error(`Unsupported core node schema: ${node.schemaVersion}`);
       if (isTimelineReference(node)) {
@@ -538,7 +543,7 @@ export class AltairDocumentRegistry {
       }
       if (node.type.plugin === "haneoka.altair" && node.type.name === "timeline") {
         const { tracks: _tracks, ...settings } = node.arguments;
-        const cues = resolveTimelineCues(node, timing);
+        const cues = playbackCues(node, timing);
         const order = new Map<string, number>();
         if (Array.isArray(settings.lanes))
           for (const lane of settings.lanes) {

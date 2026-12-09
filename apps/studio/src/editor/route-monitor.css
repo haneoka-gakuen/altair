@@ -1,0 +1,281 @@
+@layer pages {
+  /* Non-modal, so the stage stays visible and interactive beside it. */
+  .author-sheet.route-monitor {
+    position: fixed;
+    inset: auto auto var(--md-sys-spacing-4, 16px) var(--md-sys-spacing-4, 16px);
+    z-index: 30;
+    inline-size: min(560px, calc(100vw - 2 * var(--md-sys-spacing-4, 16px)));
+    max-block-size: min(80dvh, 820px);
+    margin: 0;
+    color: var(--md-sys-color-on-surface, CanvasText);
+    background: var(--md-sys-color-surface-container-low, Canvas);
+  }
+  .route-monitor-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--md-sys-spacing-3, 12px);
+  }
+  .route-monitor-help {
+    margin: 0;
+    color: var(--md-sys-color-on-surface-variant, GrayText);
+    font-size: var(--md-sys-typescale-body-small-size, 12px);
+  }
+  .route-monitor-controls,
+  .route-monitor-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--md-sys-spacing-2, 8px);
+  }
+  .route-monitor-controls button svg {
+    inline-size: 18px;
+    block-size: 18px;
+  }
+  .route-monitor-status {
+    margin: 0;
+    font-weight: 600;
+  }
+  .route-monitor-status--unresolved,
+  .route-monitor-status--failed,
+  .route-monitor-error {
+    color: var(--md-sys-color-error, #b3261e);
+  }
+  .route-monitor-error {
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    gap: var(--md-sys-spacing-2, 8px);
+    margin: 0;
+  }
+  .route-monitor-error p {
+    margin: 0;
+  }
+  .route-monitor-prompt {
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    gap: var(--md-sys-spacing-2, 8px);
+    padding: var(--md-sys-spacing-3, 12px);
+    border-radius: var(--md-sys-shape-corner-medium, 12px);
+    background: var(--md-sys-color-error-container, #f9dedc);
+    color: var(--md-sys-color-on-error-container, #410e0b);
+  }
+  .route-monitor-prompt h3,
+  .route-monitor-prompt p,
+  .route-monitor-section h3 {
+    margin: 0;
+  }
+  .route-monitor-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--md-sys-spacing-2, 8px);
+  }
+  .route-monitor-section h3 {
+    font-size: var(--md-sys-typescale-title-small-size, 14px);
+  }
+  .route-monitor-count {
+    font-weight: 400;
+    color: var(--md-sys-color-on-surface-variant, GrayText);
+  }
+  .route-monitor-scenes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--md-sys-spacing-1, 4px);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .route-monitor-scenes li:not(:last-child)::after {
+    content: "→";
+    margin-inline-start: var(--md-sys-spacing-1, 4px);
+    color: var(--md-sys-color-on-surface-variant, GrayText);
+  }
+  :dir(rtl) .route-monitor-scenes li:not(:last-child)::after {
+    content: "←";
+  }
+  .route-monitor-scenes button {
+    padding: 2px var(--md-sys-spacing-2, 8px);
+    border: 1px solid var(--md-sys-color-outline-variant, ButtonBorder);
+    border-radius: var(--md-sys-shape-corner-full, 999px);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .route-monitor-scenes button[aria-current] {
+    background: var(--md-sys-color-secondary-container, Highlight);
+    color: var(--md-sys-color-on-secondary-container, HighlightText);
+  }
+  .route-monitor-scene-more {
+    color: var(--md-sys-color-on-surface-variant, GrayText);
+  }
+  .route-monitor-steps {
+    block-size: min(320px, 36dvh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--md-sys-color-outline-variant, ButtonBorder);
+    border-radius: var(--md-sys-shape-corner-small, 8px);
+  }
+  .route-monitor-steps ol {
+    position: relative;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .route-monitor-step {
+    position: absolute;
+    inset-inline: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--md-sys-spacing-1, 4px);
+    padding-inline-end: var(--md-sys-spacing-1, 4px);
+    box-sizing: border-box;
+    border-block-end: 1px solid var(--md-sys-color-outline-variant, ButtonBorder);
+  }
+  .route-monitor-step[data-current] {
+    background: var(--md-sys-color-secondary-container, Highlight);
+    color: var(--md-sys-color-on-secondary-container, HighlightText);
+  }
+  .route-monitor-step[data-inferred] .route-monitor-step-label {
+    opacity: 0.75;
+  }
+  .route-monitor-step[data-kind="choice"] .route-monitor-kind,
+  .route-monitor-step[data-kind="input"] .route-monitor-kind {
+    color: var(--md-sys-color-tertiary, LinkText);
+  }
+  .route-monitor-step[data-kind="jump"] .route-monitor-kind,
+  .route-monitor-step[data-kind="call"] .route-monitor-kind,
+  .route-monitor-step[data-kind="return"] .route-monitor-kind,
+  .route-monitor-step[data-kind="branch"] .route-monitor-kind {
+    color: var(--md-sys-color-primary, LinkText);
+  }
+  .route-monitor-step-main {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--md-sys-spacing-2, 8px);
+    min-inline-size: 0;
+    block-size: 100%;
+    padding: 0 var(--md-sys-spacing-2, 8px);
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+  .route-monitor-step-number {
+    min-inline-size: 3ch;
+    font-variant-numeric: tabular-nums;
+    color: var(--md-sys-color-on-surface-variant, GrayText);
+  }
+  .route-monitor-step-text {
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+  }
+  .route-monitor-step-meta,
+  .route-monitor-step-label {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .route-monitor-step-meta {
+    display: flex;
+    gap: var(--md-sys-spacing-1, 4px);
+    font-size: var(--md-sys-typescale-label-small-size, 11px);
+  }
+  .route-monitor-kind {
+    font-weight: 600;
+  }
+  .route-monitor-badge {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--md-sys-color-surface-container-highest, ButtonFace);
+  }
+  .route-monitor-badge--quiet {
+    background: transparent;
+    border: 1px dashed var(--md-sys-color-outline-variant, ButtonBorder);
+  }
+  .route-monitor-changes {
+    color: var(--md-sys-color-on-surface-variant, GrayText);
+  }
+  .route-monitor-variables {
+    inline-size: 100%;
+    border-collapse: collapse;
+    font-size: var(--md-sys-typescale-body-small-size, 12px);
+  }
+  .route-monitor-variables :is(th, td) {
+    padding: 2px var(--md-sys-spacing-2, 8px);
+    text-align: start;
+    border-block-end: 1px solid var(--md-sys-color-outline-variant, ButtonBorder);
+    overflow-wrap: anywhere;
+  }
+  .route-monitor-variables tr[data-changed] td {
+    font-weight: 600;
+  }
+  @media (max-width: 599px) {
+    .author-sheet.route-monitor {
+      inset: auto 0 0 0;
+      inline-size: 100%;
+      max-block-size: 88dvh;
+      border-end-start-radius: 0;
+      border-end-end-radius: 0;
+    }
+  }
+}
+@layer pages {
+  .author-workbench:has(> .route-monitor) .author-monitor-heading,
+  .author-workbench:has(> .route-monitor) .author-stage-bar,
+  .author-workbench:has(> .route-monitor) > .author-timeline,
+  .author-workbench:not(.has-timeline):has(> .route-monitor) > .author-work {
+    display: none;
+  }
+  .author-workbench:has(> .route-monitor) .author-monitor-header {
+    justify-content: flex-end;
+  }
+  .author-workbench > .author-sheet.route-monitor {
+    position: static;
+    grid-area: work;
+    align-self: stretch;
+    inline-size: 100%;
+    block-size: 100%;
+    min-block-size: 0;
+    max-block-size: 100%;
+    border-radius: var(--md-sys-shape-corner-medium);
+    box-shadow: none;
+    z-index: auto;
+    container-type: inline-size;
+  }
+  .author-workbench.has-timeline > .author-sheet.route-monitor {
+    grid-area: timeline;
+  }
+  .author-workbench > .route-monitor .author-sheet-surface {
+    block-size: 100%;
+  }
+  .route-monitor .author-sheet-title {
+    font-size: var(--md-sys-typescale-title-small-size);
+  }
+  .route-monitor .author-sheet-header {
+    padding: var(--md-sys-spacing-1) var(--md-sys-spacing-3);
+  }
+  .route-monitor :is(.route-monitor-setup, .route-monitor-trace) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--md-sys-spacing-2);
+    min-inline-size: 0;
+  }
+  @container (min-width: 680px) {
+    .route-monitor .route-monitor-body {
+      display: grid;
+      grid-template-columns: minmax(260px, 32%) minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+      flex: 1;
+      padding: 0 var(--md-sys-spacing-3) var(--md-sys-spacing-2);
+    }
+    .route-monitor :is(.route-monitor-setup, .route-monitor-trace) {
+      overflow: auto;
+      padding: var(--md-sys-spacing-1);
+    }
+  }
+}

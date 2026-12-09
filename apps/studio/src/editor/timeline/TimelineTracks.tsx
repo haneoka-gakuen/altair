@@ -16,7 +16,9 @@ import { anchoredFollowers, snapSeconds } from "../model/edit-commands";
 import { isAudioClip, isMediaClip } from "../AudioMixExport";
 import { audioWaveformPath } from "../audio-waveform";
 import type { ProjectFile } from "../library";
+import type { PreviewTransport } from "../model/transport";
 import { tr } from "../i18n";
+import { keyTimes } from "./keyframes";
 import "./tracks.css";
 
 /** Media cards carry this type when dragged from the project bin. */
@@ -73,7 +75,8 @@ export function trackRows(
   state: (id: string) => { locked: boolean; muted: boolean },
 ): TrackRow[] {
   const rows = new Map<string, TrackRow>();
-  for (const [id, name] of lanes) rows.set(`lane:${id}`, { id: `lane:${id}`, name, custom: true, ...state(`lane:${id}`) });
+  for (const [id, name] of lanes)
+    rows.set(`lane:${id}`, { id: `lane:${id}`, name, custom: true, ...state(`lane:${id}`) });
   const automatic: TrackRow[] = [];
   for (const cue of cues) {
     const { id, name } = cueLane(cue, lanes);
@@ -89,46 +92,79 @@ function rulerStep(pixelsPerSecond: number) {
   return STEPS.find((step) => step * pixelsPerSecond >= 64) ?? Math.ceil(64 / pixelsPerSecond / 60) * 60;
 }
 
+// Retain small SVG paths only. Decode one source at a time, even when a new
+// selection replaces a pending request for the same project.
+const waveformPaths = new WeakMap<Blob, Map<string, string>>();
+let waveformQueue = Promise.resolve();
+
 function useWaveforms(cues: readonly TimelineCue[], files: readonly ProjectFile[]) {
   const [waveforms, setWaveforms] = useState<ReadonlyMap<string, string>>(new Map());
-  const decoded = useRef(new Map<Blob, Promise<AudioBuffer | undefined>>());
   useEffect(() => {
     let active = true;
-    const clips = cues.filter(
-      (cue) =>
-        isAudioClip(cue.node) ||
-        (isMediaClip(cue.node) && cue.node.arguments.mediaKind === "video" && cue.node.arguments.audioEnabled !== false),
-    );
-    if (!clips.length) {
-      setWaveforms(new Map());
-      return;
+    const byPath = new Map(files.map((file) => [file.path, file.blob]));
+    const groups = new Map<Blob, TimelineCue[]>();
+    for (const cue of cues) {
+      if (
+        !isAudioClip(cue.node) &&
+        !(
+          isMediaClip(cue.node) &&
+          cue.node.arguments.mediaKind === "video" &&
+          cue.node.arguments.audioEnabled !== false
+        )
+      )
+        continue;
+      const blob = byPath.get(String(cue.node.arguments.source));
+      if (!blob) continue;
+      const group = groups.get(blob) ?? [];
+      group.push(cue);
+      groups.set(blob, group);
     }
-    void Promise.all(
-      clips.map(async (cue) => {
-        const file = files.find((entry) => entry.path === cue.node.arguments.source);
-        if (!file) return [cue.node.id, ""] as const;
-        let buffer = decoded.current.get(file.blob);
-        if (!buffer) {
-          buffer = (async () => {
-            const context = new OfflineAudioContext(2, 1, 48000);
-            const bytes = await file.blob.arrayBuffer();
-            return isMediaClip(cue.node) || cue.node.arguments.sourceKind === "video"
-              ? decodeStoryVideoAudio(new Uint8Array(bytes), context)
-              : context.decodeAudioData(bytes);
-          })();
-          decoded.current.set(file.blob, buffer);
-          if (decoded.current.size > 8) decoded.current.delete(decoded.current.keys().next().value!);
+    waveformQueue = waveformQueue.then(async () => {
+      const paths = new Map<string, string>();
+      for (const [blob, group] of groups) {
+        if (!active) return;
+        const cache = waveformPaths.get(blob) ?? new Map<string, string>();
+        waveformPaths.set(blob, cache);
+        let buffer: AudioBuffer | undefined;
+        try {
+          for (const cue of group) {
+            const args = cue.node.arguments;
+            const key = JSON.stringify([
+              args.offsetSeconds,
+              args.durationSeconds,
+              args.playbackRate,
+              args.loop,
+              args.sourceWindow,
+            ]);
+            let path = cache.get(key);
+            if (path === undefined) {
+              if (!buffer) {
+                const context = new OfflineAudioContext(2, 1, 48000);
+                const bytes = await blob.arrayBuffer();
+                if (!active) return;
+                buffer =
+                  isMediaClip(cue.node) || args.sourceKind === "video"
+                    ? await decodeStoryVideoAudio(new Uint8Array(bytes), context)
+                    : await context.decodeAudioData(bytes);
+                if (!buffer) break;
+              }
+              path = audioWaveformPath(buffer, args);
+              cache.set(key, path);
+              if (cache.size > 32) cache.delete(cache.keys().next().value!);
+            }
+            paths.set(cue.node.id, path);
+          }
+        } catch {
+          // A missing audio track only affects this file.
         }
-        const sound = await buffer;
-        return [cue.node.id, sound ? audioWaveformPath(sound, cue.node.arguments) : ""] as const;
-      }),
-    )
-      .then((paths) => {
-        if (active) setWaveforms(new Map(paths));
-      })
-      .catch(() => {
-        if (active) setWaveforms(new Map());
-      });
+      }
+      if (active)
+        setWaveforms((previous) =>
+          previous.size === paths.size && [...paths].every(([id, path]) => previous.get(id) === path)
+            ? previous
+            : paths,
+        );
+    });
     return () => {
       active = false;
     };
@@ -145,7 +181,7 @@ export function TimelineTracks({
   rows,
   nameOf,
   selected,
-  playhead,
+  transport,
   duration,
   frameRate,
   markers,
@@ -162,12 +198,13 @@ export function TimelineTracks({
   onDrop,
   onContextMenu,
   onMarkerMove,
+  onKeyMove,
 }: {
   cues: readonly TimelineCue[];
   rows: readonly TrackRow[];
   nameOf(node: AltairAuthoredNode): string;
   selected: ReadonlySet<string>;
-  playhead: number | undefined;
+  transport: PreviewTransport | undefined;
   duration: number;
   frameRate: number;
   markers: readonly TrackMarker[];
@@ -184,6 +221,7 @@ export function TimelineTracks({
   onEnter(id: string): void;
   onDrop(event: ReactDragEvent<HTMLElement>, seconds: number, row: string | undefined): void;
   onContextMenu(id: string, point: { x: number; y: number }): void;
+  onKeyMove(cue: TimelineCue, from: number, to: number): void;
   onMarkerMove(id: string, seconds: number): void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -194,19 +232,24 @@ export function TimelineTracks({
   const [dropAt, setDropAt] = useState<{ seconds: number; row?: string } | null>(null);
   const [markerDrag, setMarkerDrag] = useState<{ id: string; seconds: number } | null>(null);
   const waveforms = useWaveforms(cues, files);
+  const keys = useMemo(() => new Map(cues.map((cue) => [cue.node.id, keyTimes(cue)])), [cues]);
+  const [keyDrag, setKeyDrag] = useState<{ id: string; from: number; to: number; x: number } | null>(null);
   const byId = useMemo(() => new Map(cues.map((cue) => [cue.node.id, cue])), [cues]);
   const rowOf = useMemo(() => {
-    const lanes = new Map(
-      rows.filter((row) => row.custom).map((row) => [row.id.slice(5), row.name] as const),
-    );
+    const lanes = new Map(rows.filter((row) => row.custom).map((row) => [row.id.slice(5), row.name] as const));
     return new Map(cues.map((cue) => [cue.node.id, cueLane(cue, lanes).id]));
   }, [cues, rows]);
   const layout = useMemo(() => {
-    const tracks = new Map(rows.map((row) => [row.id, {
-      top: 0,
-      ends: [] as number[],
-      clips: [] as { cue: TimelineCue; level: number }[],
-    }]));
+    const tracks = new Map(
+      rows.map((row) => [
+        row.id,
+        {
+          top: 0,
+          ends: [] as number[],
+          clips: [] as { cue: TimelineCue; level: number }[],
+        },
+      ]),
+    );
     for (const cue of [...cues].sort((a, b) => a.atSeconds - b.atSeconds)) {
       const track = tracks.get(rowOf.get(cue.node.id)!);
       if (!track) continue;
@@ -267,19 +310,38 @@ export function TimelineTracks({
     });
     return () => onApi?.(null);
   }, [onApi, fitScale, minimumScale]);
+  const cursor = useRef<HTMLDivElement>(null);
+  const interval = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = scroller.current;
-    if (!element || !viewportWidth || playhead === undefined) return;
-    const x = playhead * pixelsPerSecond;
-    const visible = viewportWidth - HEADER;
-    if (x < element.scrollLeft || x > element.scrollLeft + visible - 24)
-      element.scrollLeft = Math.max(0, x - visible / 3);
-  }, [playhead, pixelsPerSecond, viewportWidth]);
+    const line = cursor.current;
+    if (!element || !line || !viewportWidth || !transport) return;
+    const follow = () => {
+      const { seconds, range, target } = transport.getSnapshot();
+      if (interval.current) {
+        interval.current.hidden = !range.repeat && !range.start && range.end === undefined;
+        interval.current.style.insetInlineStart = range.start * pixelsPerSecond + "px";
+        interval.current.style.inlineSize =
+          Math.max(0, (range.end ?? target?.duration ?? 0) - range.start) * pixelsPerSecond + "px";
+        interval.current.dataset.repeat = String(range.repeat);
+      }
+      const x = seconds * pixelsPerSecond;
+      line.style.insetInlineStart = x + "px";
+      const visible = viewportWidth - HEADER;
+      if (x < element.scrollLeft || x > element.scrollLeft + visible - 24)
+        element.scrollLeft = Math.max(0, x - visible / 3);
+    };
+    follow();
+    return transport.subscribe(follow);
+  }, [transport, pixelsPerSecond, viewportWidth]);
 
   const snapCandidates = (exclude: ReadonlySet<string>) => [
     0,
-    ...(playhead === undefined ? [] : [playhead]),
+    ...(transport ? [transport.getSnapshot().seconds] : []),
     ...markers.map((marker) => marker.timeSeconds),
+    ...cues.flatMap((cue) =>
+      exclude.has(cue.node.id) ? [] : (keys.get(cue.node.id) ?? []).map((time) => cue.atSeconds + time),
+    ),
     ...cues.filter((cue) => !exclude.has(cue.node.id)).flatMap((cue) => [cue.atSeconds, endOf(cue)]),
   ];
   const snap = (seconds: number, exclude: ReadonlySet<string>, alt: boolean) =>
@@ -311,7 +373,9 @@ export function TimelineTracks({
     const kind = resizable && offset <= edge ? "start" : resizable && rect.width - offset <= edge ? "end" : "move";
     event.currentTarget.setPointerCapture(event.pointerId);
     const moving =
-      kind === "move" ? (group ? group(ids) : ids).filter((item) => byId.has(item) && !byId.get(item)!.trackLocked) : [id];
+      kind === "move"
+        ? (group ? group(ids) : ids).filter((item) => byId.has(item) && !byId.get(item)!.trackLocked)
+        : [id];
     setDrag({
       kind,
       ids: moving,
@@ -359,7 +423,8 @@ export function TimelineTracks({
   };
   const endClip = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!drag) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId);
     setDrag(null);
     if (!drag.started) return;
     const primary = byId.get(drag.primary)!;
@@ -371,7 +436,13 @@ export function TimelineTracks({
         drag.ids.flatMap((id) => {
           const cue = byId.get(id);
           return cue
-            ? [{ id, seconds: cue.atSeconds + drag.delta, ...(changedRow && id === drag.primary ? { row: changedRow } : {}) }]
+            ? [
+                {
+                  id,
+                  seconds: cue.atSeconds + drag.delta,
+                  ...(changedRow && id === drag.primary ? { row: changedRow } : {}),
+                },
+              ]
             : [];
         }),
       );
@@ -396,12 +467,18 @@ export function TimelineTracks({
     return { start: cue.atSeconds, length: cue.durationSeconds + drag.delta };
   };
   const step = rulerStep(pixelsPerSecond);
-  const ticks = Array.from({ length: Math.ceil(end / step) + 1 }, (_, index) => index * step);
+  const [scrollPage, setScrollPage] = useState(0);
+  const left = Math.max(0, scrollPage - 1) * 512;
+  const right = (scrollPage + 2) * 512 + viewportWidth;
+  const firstTick = Math.floor(left / pixelsPerSecond / step);
+  const lastTick = Math.min(Math.ceil(end / step), Math.ceil(right / pixelsPerSecond / step));
+  const ticks = Array.from({ length: Math.max(0, lastTick - firstTick + 1) }, (_, index) => (firstTick + index) * step);
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: step < 1 ? 2 : 0 });
 
   return (
     <div
       ref={scroller}
+      onScroll={(event) => setScrollPage(Math.floor(event.currentTarget.scrollLeft / 512))}
       className="timeline-tracks"
       role="region"
       aria-label={tr("Cue timeline")}
@@ -415,11 +492,17 @@ export function TimelineTracks({
         const next = Math.min(2000, Math.max(minimumScale, pixelsPerSecond * (event.deltaY < 0 ? 1.2 : 1 / 1.2)));
         setPixelsPerSecond(next);
         requestAnimationFrame(() => {
-          element.scrollLeft = Math.max(0, anchor * next - (event.clientX - element.getBoundingClientRect().left - HEADER));
+          element.scrollLeft = Math.max(
+            0,
+            anchor * next - (event.clientX - element.getBoundingClientRect().left - HEADER),
+          );
         });
       }}
       onPointerDown={(event) => {
-        if (event.button === 0 && !(event.target as Element).closest(".timeline-clip, .timeline-ruler, .timeline-row-head"))
+        if (
+          event.button === 0 &&
+          !(event.target as Element).closest(".timeline-clip, .timeline-ruler, .timeline-row-head")
+        )
           onSelect([], null);
       }}
       onDragOver={(event) => {
@@ -451,6 +534,7 @@ export function TimelineTracks({
             onPointerUp={() => setScrubbing(false)}
             onPointerCancel={() => setScrubbing(false)}
           >
+            <div ref={interval} className="timeline-range" hidden aria-hidden />
             {ticks.map((tick) => (
               <span key={tick} className="timeline-tick" style={{ insetInlineStart: tick * pixelsPerSecond }}>
                 {number.format(tick)}
@@ -471,7 +555,10 @@ export function TimelineTracks({
                   }}
                   onPointerMove={(event) => {
                     if (markerDrag?.id === marker.id)
-                      setMarkerDrag({ id: marker.id, seconds: snap(timeAt(event.clientX), new Set(), event.altKey).seconds });
+                      setMarkerDrag({
+                        id: marker.id,
+                        seconds: snap(timeAt(event.clientX), new Set(), event.altKey).seconds,
+                      });
                   }}
                   onPointerUp={() => {
                     if (markerDrag?.id === marker.id && Math.abs(markerDrag.seconds - marker.timeSeconds) > 1e-6)
@@ -504,65 +591,109 @@ export function TimelineTracks({
               </div>
               <div className="timeline-row-body" data-row={row.id}>
                 {track.clips.map(({ cue, level }) => {
-                    const { start, length } = preview(cue);
-                    const instant = cue.durationSeconds <= 0;
-                    const nested = isTimeline(cue.node) || isTimelineReference(cue.node);
-                    const waveform = waveforms.get(cue.node.id);
-                    const target =
-                      drag?.started && drag.row && drag.primary === cue.node.id ? layout.get(drag.row) : undefined;
-                    const lift = target && target !== track ? target.top - track.top - level : 0;
-                    return (
-                      <div
-                        key={cue.node.id}
-                        className={`timeline-clip timeline-clip--${cue.role}`}
-                        role="button"
-                        tabIndex={-1}
-                        aria-pressed={selected.has(cue.node.id)}
-                        aria-label={`${nameOf(cue.node)} ${number.format(start)}`}
-                        data-instant={instant || undefined}
-                        data-linked={cue.anchor ? true : undefined}
-                        data-related={linked.has(cue.node.id) || undefined}
-                        data-nested={nested || undefined}
-                        data-estimated={cue.estimated || undefined}
-                        data-muted={cue.playbackMuted || undefined}
-                        data-locked={cue.trackLocked || undefined}
-                        data-dragging={
-                          (drag?.started && (drag.ids.includes(cue.node.id) || drag.followers.has(cue.node.id))) ||
-                          undefined
+                  const { start, length } = preview(cue);
+                  if (
+                    drag?.primary !== cue.node.id &&
+                    !selected.has(cue.node.id) &&
+                    (start * pixelsPerSecond > right || (start + length) * pixelsPerSecond + 12 < left)
+                  )
+                    return null;
+                  const instant = cue.durationSeconds <= 0;
+                  const nested = isTimeline(cue.node) || isTimelineReference(cue.node);
+                  const waveform = waveforms.get(cue.node.id);
+                  const target =
+                    drag?.started && drag.row && drag.primary === cue.node.id ? layout.get(drag.row) : undefined;
+                  const lift = target && target !== track ? target.top - track.top - level : 0;
+                  return (
+                    <div
+                      key={cue.node.id}
+                      className={`timeline-clip timeline-clip--${cue.role}`}
+                      role="button"
+                      tabIndex={-1}
+                      aria-pressed={selected.has(cue.node.id)}
+                      aria-label={`${nameOf(cue.node)} ${number.format(start)}`}
+                      data-instant={instant || undefined}
+                      data-linked={cue.anchor ? true : undefined}
+                      data-related={linked.has(cue.node.id) || undefined}
+                      data-nested={nested || undefined}
+                      data-estimated={cue.estimated || undefined}
+                      data-muted={cue.playbackMuted || undefined}
+                      data-locked={cue.trackLocked || undefined}
+                      data-dragging={
+                        (drag?.started && (drag.ids.includes(cue.node.id) || drag.followers.has(cue.node.id))) ||
+                        undefined
+                      }
+                      style={{
+                        insetInlineStart: start * pixelsPerSecond,
+                        insetBlockStart: `calc(${level} * var(--timeline-row-height) + 4px)`,
+                        inlineSize: Math.max(12, length * pixelsPerSecond),
+                        translate: lift ? `0 calc(${lift} * var(--timeline-row-height))` : undefined,
+                      }}
+                      title={nameOf(cue.node)}
+                      onPointerDown={(event) => beginClip(event, cue)}
+                      onPointerMove={moveClip}
+                      onPointerUp={endClip}
+                      onPointerCancel={() => setDrag(null)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape" && drag) {
+                          event.stopPropagation();
+                          setDrag(null);
                         }
-                        style={{
-                          insetInlineStart: start * pixelsPerSecond,
-                          insetBlockStart: `calc(${level} * var(--timeline-row-height) + 4px)`,
-                          inlineSize: Math.max(12, length * pixelsPerSecond),
-                          translate: lift ? `0 calc(${lift} * var(--timeline-row-height))` : undefined,
-                        }}
-                        title={nameOf(cue.node)}
-                        onPointerDown={(event) => beginClip(event, cue)}
-                        onPointerMove={moveClip}
-                        onPointerUp={endClip}
-                        onPointerCancel={() => setDrag(null)}
-                        onKeyDown={(event) => {
-                          if (event.key === "Escape" && drag) {
-                            event.stopPropagation();
-                            setDrag(null);
-                          }
-                        }}
-                        onDoubleClick={() => nested && onEnter(cue.node.id)}
-                        onContextMenu={(event) => {
-                          event.preventDefault();
-                          if (!selected.has(cue.node.id)) onSelect([cue.node.id], cue.node.id);
-                          onContextMenu(cue.node.id, { x: event.clientX, y: event.clientY });
-                        }}
-                      >
-                        <span className="timeline-clip-label">{nameOf(cue.node)}</span>
-                        {waveform && (
-                          <svg viewBox="0 0 600 80" preserveAspectRatio="none" aria-hidden>
-                            <path d={waveform} />
-                          </svg>
-                        )}
-                      </div>
-                    );
-                  })}
+                      }}
+                      onDoubleClick={() => nested && onEnter(cue.node.id)}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        if (!selected.has(cue.node.id)) onSelect([cue.node.id], cue.node.id);
+                        onContextMenu(cue.node.id, { x: event.clientX, y: event.clientY });
+                      }}
+                    >
+                      {selected.has(cue.node.id) &&
+                        (keys.get(cue.node.id) ?? []).map((time) => {
+                          const active = keyDrag?.id === cue.node.id && keyDrag.from === time;
+                          const at = active ? keyDrag.to : time;
+                          return (
+                            <span
+                              key={time}
+                              className="timeline-key"
+                              title={number.format(start + at) + " s"}
+                              style={{
+                                insetInlineStart: Math.max(
+                                  5,
+                                  Math.min(length * pixelsPerSecond - 5, at * pixelsPerSecond),
+                                ),
+                              }}
+                              onPointerDown={(event) => {
+                                event.stopPropagation();
+                                event.currentTarget.setPointerCapture(event.pointerId);
+                                setKeyDrag({ id: cue.node.id, from: time, to: time, x: event.clientX });
+                              }}
+                              onPointerMove={(event) => {
+                                if (!active || cue.trackLocked || Math.abs(event.clientX - keyDrag.x) < 2) return;
+                                const to = Math.min(
+                                  length,
+                                  Math.max(0, frame(time + (event.clientX - keyDrag.x) / pixelsPerSecond)),
+                                );
+                                setKeyDrag({ ...keyDrag, to });
+                              }}
+                              onPointerCancel={() => setKeyDrag(null)}
+                              onPointerUp={(event) => {
+                                event.stopPropagation();
+                                if (active && at !== time && !cue.trackLocked) onKeyMove(cue, time, at);
+                                onSeek(start + at);
+                                setKeyDrag(null);
+                              }}
+                            />
+                          );
+                        })}
+                      <span className="timeline-clip-label">{nameOf(cue.node)}</span>
+                      {waveform && (
+                        <svg viewBox="0 0 600 80" preserveAspectRatio="none" aria-hidden>
+                          <path d={waveform} />
+                        </svg>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           );
@@ -574,9 +705,7 @@ export function TimelineTracks({
         {dropAt && (
           <div className="timeline-drop" style={{ insetInlineStart: dropAt.seconds * pixelsPerSecond }} aria-hidden />
         )}
-        {playhead !== undefined && (
-          <div className="timeline-playhead" style={{ insetInlineStart: playhead * pixelsPerSecond }} aria-hidden />
-        )}
+        {transport && <div ref={cursor} className="timeline-playhead" aria-hidden />}
       </div>
     </div>
   );

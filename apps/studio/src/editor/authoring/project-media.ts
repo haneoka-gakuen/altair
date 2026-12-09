@@ -186,6 +186,7 @@ export function collectProjectMedia(
           ]);
           const thumbPath = findMatchingPath(asset, filesByPath, [
             "thumbnailImage",
+            "source",
             "thumbnail",
             "faceImage",
             "image",

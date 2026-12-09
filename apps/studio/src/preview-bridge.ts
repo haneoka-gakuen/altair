@@ -137,8 +137,13 @@ export class StudioPreviewBridge {
     if (response.status === "superseded") throw new Error("Preview load was superseded by a newer revision");
   }
 
-  async loadExportRoute(story: VegaJsonValue, choiceRoute: readonly VegaPreviewRouteDecision[]): Promise<void> {
-    const response = await this.request({ name: "runtime.load", story, commandIndex: 0, choiceRoute });
+  async answerRoute(commandIndex: number, visit: number, value: number | string): Promise<void> {
+    const response = await this.request({ name: "runtime.route-answer", commandIndex, visit, value });
+    if (response.status !== "executed") throw new Error(response.error?.message ?? "The saved choice is unavailable");
+  }
+
+  async loadExportRoute(story: VegaJsonValue, choiceRoute: readonly VegaPreviewRouteDecision[], interactiveRoute = false): Promise<void> {
+    const response = await this.request({ name: "runtime.load", story, commandIndex: 0, choiceRoute, interactiveRoute });
     if (response.status !== "executed")
       throw new Error(response.error?.message ?? "Preview load was superseded by a newer revision");
   }
@@ -257,22 +262,30 @@ export class StudioPreviewBridge {
       throw new Error("Stage capture is unavailable");
     return value.image;
   }
+  private sampledSource?: { story: VegaJsonValue; id: string };
   async sampleTimeline(
     commandIndex: number,
     seconds: number,
     signal?: AbortSignal,
     source?: { id: string; story: VegaJsonValue },
     monitorAudio = false,
+    previewWidth = 640,
   ): Promise<void> {
-    const response = await this.request(
-      { name: "stage.timeline-sample", commandIndex, seconds, ...(source ? { source } : {}), ...(monitorAudio ? { monitorAudio } : {}) },
-      signal,
-    );
+    const base = { name: "stage.timeline-sample" as const, commandIndex, seconds, monitorAudio, previewWidth };
+    const cached = source && this.sampledSource?.story === source.story ? this.sampledSource : undefined;
+    const id = cached?.id ?? (source ? crypto.randomUUID() : undefined);
+    const send = () => this.request(source && id ? { ...base, source: { id, story: source.story } } : base, signal);
+    let response = cached ? await this.request({ ...base, cachedSourceId: cached.id }, signal) : await send();
+    if ((response.result as { sourceMissing?: boolean } | undefined)?.sourceMissing) response = await send();
+    this.sampledSource = source && id && (response.result as { cachedSourceId?: string } | undefined)?.cachedSourceId === id
+      ? { story: source.story, id }
+      : undefined;
     if (response.status === "superseded") throw new DOMException("Timeline sample superseded", "AbortError");
     if (response.status !== "executed") throw new Error(response.error?.message ?? "Timeline preview is unavailable");
   }
 
   async clearTimelineSample(): Promise<void> {
+    this.sampledSource = undefined;
     await this.request({ name: "stage.timeline-clear" }).catch(() => undefined);
   }
   async audioStatus(signal?: AbortSignal): Promise<StudioAudioStatus> {
@@ -354,6 +367,7 @@ export class StudioPreviewBridge {
   }
 
   close(): void {
+    this.sampledSource = undefined;
     this.connectionIdentity = undefined;
     this.breakpointConfiguration = undefined;
     this.client?.close();

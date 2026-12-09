@@ -15,7 +15,7 @@ export function ExportRouteEditor({
   session: EditorSession;
   route?: ExportRoute;
   change(route?: ExportRoute): void;
-  replay(): void;
+  replay?(): void;
   onError(error: unknown): void;
   disabled: boolean;
 }) {
@@ -79,7 +79,7 @@ export function ExportRouteEditor({
         </select>
       </label>
       {route && (
-        <details open className="export-route-settings">
+        <details open={!!replay} className="export-route-settings">
           <summary>{tr("Route settings")}</summary>
           <label className="field">
             <span>{tr("Route name")}</span>
@@ -255,9 +255,9 @@ export function ExportRouteEditor({
                 {tr("Delete route")}
               </button>
             )}
-            <button type="button" className="secondary-button" disabled={saving || disabled} onClick={replay}>
+            {replay && <button type="button" className="secondary-button" disabled={saving || disabled} onClick={replay}>
               {tr("Play route")}
-            </button>
+            </button>}
           </div>
         </details>
       )}

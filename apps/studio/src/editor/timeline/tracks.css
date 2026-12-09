@@ -347,3 +347,26 @@
     }
   }
 }
+
+.timeline-ruler .timeline-range {
+  position: absolute;
+  inset-block-end: 0;
+  block-size: 4px;
+  background: var(--md-sys-color-outline);
+  pointer-events: none;
+}
+.timeline-ruler .timeline-range[data-repeat="true"] {
+  background: var(--md-sys-color-primary);
+}
+.timeline-clip .timeline-key {
+  position: absolute;
+  inset-block-end: 1px;
+  inline-size: 10px;
+  block-size: 10px;
+  translate: -50% 0;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  background: var(--md-sys-color-tertiary);
+  z-index: 1;
+  cursor: ew-resize;
+  touch-action: none;
+}
