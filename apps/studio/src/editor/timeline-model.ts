@@ -281,6 +281,7 @@ export const isTimeline = (node: AltairAuthoredNode) =>
   node.type.plugin === "haneoka.altair" && node.type.name === "timeline";
 
 export function durationField(node: AltairAuthoredNode): { key: string; scale: number } | undefined {
+  if (node.type.plugin === "haneoka.altair-adv" && node.type.name === "Location") return { key: "captionDurationSeconds", scale: 1 };
   if (isTimelineReference(node)) return { key: "sourceOutSeconds", scale: 1 };
   if (node.type.plugin === "haneoka.altair" && node.type.name === "propertyClip") return { key: "clip", scale: 1 };
   if (isTimedDialogue(node)) return timelineDialogueAdvance(node).kind === "immediate"
@@ -550,6 +551,12 @@ export function positionCue(
       if (offset >= -0.000001 && offset + duration <= Number(window?.sourceSeconds ?? moved.durationSeconds) + 0.000001 && duration > 0)
         return cutTimelineNode(child, moved.durationSeconds, trimOffset, duration, cutSourceId ?? child.id);
       if (window) throw Error(tr("Invalid cue timing"));
+    }
+    if (field.key === "captionDurationSeconds") {
+      const fields = child.extensions?.fields;
+      return { ...child, extensions: { ...child.extensions, fields: {
+        ...(fields && typeof fields === "object" && !Array.isArray(fields) ? fields : {}), captionDurationSeconds: duration,
+      } } };
     }
     const trimAppearance = (fields: JsonObject) =>
       projectMediaAppearanceWindow(fields, moved.durationSeconds, trimOffset, 1, duration);

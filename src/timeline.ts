@@ -306,6 +306,9 @@ export function timelineCueDuration(node: AltairAuthoredNode, context: TimelineT
     if (advance.kind === "immediate") return 0;
     return advance.kind === "fixed" ? advance.seconds : estimatedDialogueSeconds(node, context);
   }
+  if (node.type.plugin === "haneoka.altair-adv" && node.type.name === "Location") {
+    return seconds(original?.captionDurationSeconds, original?.captionKind === "title" ? 6 : 2.5);
+  }
   if (node.type.plugin === "haneoka.altair-adv" && node.type.name === "ChatTyping") {
     const text = localizedText(args.text ?? original?.text, context.locale).replace(/<[^>]*>/gu, "");
     return [...text].reduce((time, unit) => time + chatTypingUnitSeconds(unit), 0);
@@ -527,7 +530,6 @@ const nativePoseCommands = new Set([
   "MoveToForward",
   "MoveToBack",
   "MoveToDirection",
-  "Location",
   "Stage",
   "Still",
   "Frame",
@@ -578,7 +580,7 @@ const replacingNativeChannels: Record<string, string> = {
   MoveToForward: "position",
   MoveToBack: "position",
   MoveToDirection: "position",
-  Location: "position",
+
 };
 
 function nativeReplacementKey(node: AltairAuthoredNode): string | undefined {
@@ -808,6 +810,12 @@ function projectCut(
       arguments: { duration: (until - into) / rate },
     };
   }
+  if (projected && node.type.name === "Effect") {
+    const fields = record(projected.extensions?.fields) ?? {};
+    return { ...projected, extensions: { ...projected.extensions, fields: {
+      ...fields, timelineEffectMode: before ? "expired" : "start",
+    } } };
+  }
   if (!projected || node.type.name !== "CameraShake") return projected;
   return {
     ...projected,
@@ -989,6 +997,12 @@ function transformWindowCue(
       },
     };
   }
+  if (node.type.name === "Location") {
+    if (before) return;
+    return { ...node, extensions: { ...node.extensions, fields: {
+      ...original, timelineSourceWindow: { offsetSeconds: into, durationSeconds: duration, playbackRate: rate },
+    } } };
+  }
   if (node.type.name === "Subtitles") {
     return {
       ...node,
@@ -1024,7 +1038,7 @@ function transformWindowCue(
     if (node.type.name === "Motion" && (wait - elapsed) / rate >= remainingInInstance) return;
     const timelineSourceWindow = {
       offsetSeconds: Math.max(0, elapsed - wait),
-      durationSeconds: duration,
+      durationSeconds: node.type.name === "Effect" && !duration ? remainingInInstance : duration,
       playbackRate: rate,
     };
     return {

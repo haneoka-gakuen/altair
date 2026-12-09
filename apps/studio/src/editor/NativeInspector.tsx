@@ -177,6 +177,8 @@ export function NativeInspector({
                   ? "text"
                   : "json",
         })));
+  if (node.type.name === "Location")
+    fields = fields.map((field) => field.key === "text" ? { ...field, label: nativeNodeLabel(node) } : field);
   if (animationNode && !fields.some((field) => field.key === "frames"))
     fields = [...fields, { key: "frames", label: tr("Animation frames"), kind: "json" }];
   fields = fields.filter(

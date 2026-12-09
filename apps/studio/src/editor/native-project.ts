@@ -104,6 +104,10 @@ export const nativeCommands = COMMAND_DESCRIPTORS.map((command) => ({
   }),
 }));
 export function nativeNodeLabel(node: AltairAuthoredNode): string {
+  const fields = node.extensions?.fields;
+  if (node.type.plugin === "haneoka.altair-adv" && node.type.name === "Location" &&
+      fields && typeof fields === "object" && !Array.isArray(fields) && fields.captionKind === "title")
+    return tr("Story title");
   const descriptor = nativeCommands.find(
     (command) => node.type.plugin === "haneoka.altair-adv" && command.name === node.type.name,
   );

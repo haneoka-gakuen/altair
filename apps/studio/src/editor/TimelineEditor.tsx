@@ -1189,6 +1189,14 @@ export function TimelineEditor({
     setSourceSetup(null);
   };
   const quickInsert = (kind: string) => {
+    if (kind === "storyTitle") {
+      insertCue({
+        id: crypto.randomUUID(), type: { plugin: "haneoka.altair-adv", name: "Location" }, schemaVersion: 1,
+        arguments: { text: tr("Story title"), noWait: true },
+        extensions: { fields: { captionKind: "title", captionDurationSeconds: 6 } },
+      });
+      return;
+    }
     if (kind === "mediaClip") {
       if (!mediaToInsert) {
         setSourceSetup("mediaClip");
@@ -2997,6 +3005,7 @@ export function TimelineEditor({
                   trayCategory === "stage"
                     ? [
                         ...commandItems(["Stage", "Still", "Frame", "StageEnv", "FadeIn", "FadeOut"]),
+                        { id: "storyTitle", label: tr("Story title"), run: () => quickInsert("storyTitle") },
                         { id: "mediaClip", label: tr("Media clip"), run: () => quickInsert("mediaClip") },
                       ]
                     : trayCategory === "characters"
