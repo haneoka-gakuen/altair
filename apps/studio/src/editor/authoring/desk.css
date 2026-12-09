@@ -8,36 +8,36 @@
 .author-workbench,
 .author-sheet,
 body:has(.author-workbench) :is(.editor-file-menu, .modal-content) {
-  --desk-gap: light-dark(#cfd0d5, #0a0a0d);
-  --desk-panel: light-dark(#f5f5f7, #29282f);
-  --desk-head: light-dark(#ebebee, #222126);
-  --desk-raised: light-dark(#ffffff, #2f2e36);
-  --desk-hover: light-dark(rgb(0 0 0 / 0.055), rgb(255 255 255 / 0.06));
-  --desk-active: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.11));
-  --desk-field: light-dark(#ffffff, #1c1b20);
-  --desk-field-line: light-dark(#c6c6cd, #37363d);
-  --desk-line: light-dark(#dcdce1, #37363d);
-  --desk-line-strong: light-dark(#c3c3ca, #46464a);
-  --desk-text: light-dark(#1c1c1f, #ebe9ee);
-  --desk-text-2: light-dark(#54545c, #a5a5ad);
-  --desk-text-3: light-dark(#8a8a93, #6d6d76);
-  --desk-accent: light-dark(#b43860, #e2738f);
-  --desk-accent-text: #ffffff;
-  --desk-accent-soft: light-dark(rgb(180 56 96 / 0.12), rgb(226 115 143 / 0.2));
-  --desk-accent-line: light-dark(rgb(180 56 96 / 0.55), rgb(226 115 143 / 0.6));
-  --desk-select-text: light-dark(#842443, #ffe6ed);
-  --desk-stage: light-dark(#1b1b1e, #19171a);
-  --desk-track: light-dark(#efeff2, #2f2e36);
-  --desk-clip: light-dark(#cddff9, #41394e);
-  --desk-clip-line: light-dark(#8fb3ea, #695878);
-  --desk-clip-text: light-dark(#0e2d63, #f1ecfa);
-  --desk-event: light-dark(#f6e2b3, #4a3818);
-  --desk-event-line: light-dark(#d1a54a, #8d6a2b);
-  --desk-event-text: light-dark(#4f3500, #f6e2b8);
-  --desk-amber: light-dark(#b7791f, #e9ad3c);
-  --desk-danger: light-dark(#d93a3f, #f2585d);
-  --desk-playhead: light-dark(#e5484d, #e2738f);
-  --desk-shadow: light-dark(0 8px 28px rgb(20 20 30 / 0.18), 0 10px 32px rgb(0 0 0 / 0.55));
+  --desk-gap: var(--md-sys-color-outline-variant);
+  --desk-panel: var(--md-sys-color-surface-container-low);
+  --desk-head: var(--md-sys-color-surface-container);
+  --desk-raised: var(--md-sys-color-surface-container-high);
+  --desk-field: var(--md-sys-color-surface-container-lowest);
+  --desk-field-line: var(--md-sys-color-outline-variant);
+  --desk-line: var(--md-sys-color-outline-variant);
+  --desk-line-strong: var(--md-sys-color-outline);
+  --desk-text: var(--md-sys-color-on-surface);
+  --desk-text-2: var(--md-sys-color-on-surface-variant);
+  --desk-text-3: var(--md-sys-color-outline);
+  --desk-accent: var(--md-sys-color-primary);
+  --desk-accent-text: var(--md-sys-color-on-primary);
+  --desk-accent-soft: var(--md-sys-color-primary-container);
+  --desk-select-text: var(--md-sys-color-on-primary-container);
+  --desk-track: var(--md-sys-color-surface);
+  --desk-clip: var(--md-sys-color-secondary-container);
+  --desk-clip-line: var(--md-sys-color-secondary);
+  --desk-clip-text: var(--md-sys-color-on-secondary-container);
+  --desk-event: var(--md-sys-color-tertiary-container);
+  --desk-event-line: var(--md-sys-color-tertiary);
+  --desk-event-text: var(--md-sys-color-on-tertiary-container);
+  --desk-amber: var(--md-sys-color-tertiary);
+  --desk-danger: var(--md-sys-color-error);
+  --desk-playhead: var(--md-sys-color-primary);
+  --desk-hover: color-mix(in srgb, var(--desk-text) 6%, transparent);
+  --desk-active: color-mix(in srgb, var(--desk-text) 11%, transparent);
+  --desk-stage: var(--md-sys-color-scrim);
+  --desk-shadow: 0 8px 28px color-mix(in srgb, var(--md-sys-color-shadow) 25%, transparent);
+  --desk-accent-line: color-mix(in srgb, var(--desk-accent) 62%, transparent);
 
   --desk-font: 12px;
   --desk-font-small: 11px;
@@ -49,31 +49,6 @@ body:has(.author-workbench) :is(.editor-file-menu, .modal-content) {
   --desk-radius: 3px;
   --author-target: var(--desk-control);
 
-  --md-sys-color-surface: var(--desk-panel);
-  --md-sys-color-surface-container-lowest: var(--desk-field);
-  --md-sys-color-surface-container-low: var(--desk-panel);
-  --md-sys-color-surface-container: var(--desk-head);
-  --md-sys-color-surface-container-high: var(--desk-raised);
-  --md-sys-color-surface-container-highest: var(--desk-raised);
-  --md-sys-color-on-surface: var(--desk-text);
-  --md-sys-color-on-surface-variant: var(--desk-text-2);
-  --md-sys-color-outline: var(--desk-line-strong);
-  --md-sys-color-outline-variant: var(--desk-line);
-  --md-sys-color-primary: var(--desk-accent);
-  --md-sys-color-on-primary: var(--desk-accent-text);
-  --md-sys-color-primary-container: var(--desk-accent-soft);
-  --md-sys-color-on-primary-container: var(--desk-text);
-  --md-sys-color-secondary: var(--desk-accent);
-  --md-sys-color-secondary-container: var(--desk-accent-soft);
-  --md-sys-color-on-secondary-container: var(--desk-text);
-  --md-sys-color-tertiary: var(--desk-amber);
-  --md-sys-color-tertiary-container: color-mix(in srgb, var(--desk-amber) 20%, transparent);
-  --md-sys-color-on-tertiary-container: var(--desk-text);
-  --md-sys-color-error: var(--desk-danger);
-  --md-sys-color-on-error: #ffffff;
-  --md-sys-color-inverse-surface: var(--desk-raised);
-  --md-sys-color-inverse-on-surface: var(--desk-text);
-  --md-sys-color-shadow: #000000;
   --md-sys-shape-corner-extra-small: 2px;
   --md-sys-shape-corner-small: var(--desk-radius);
   --md-sys-shape-corner-medium: var(--desk-radius);
@@ -248,7 +223,7 @@ body:has(.author-workbench) :is(.editor-file-menu, .modal-content) {
 }
 :is(.author-workbench, .author-sheet) .author-button--filled:hover:not(:disabled) {
   border-color: var(--desk-accent);
-  background: color-mix(in srgb, var(--desk-accent) 88%, #ffffff);
+  background: color-mix(in srgb, var(--desk-accent) 88%, var(--desk-accent-text));
 }
 :is(.author-workbench, .author-sheet) .author-button--tonal {
   border-color: transparent;
@@ -359,7 +334,7 @@ body:has(.author-workbench) :is(.editor-file-menu, .modal-content) {
   padding-inline: 3px;
   border-radius: 7px;
   background: var(--desk-danger);
-  color: #ffffff;
+  color: var(--md-sys-color-on-error);
   font-size: 9px;
   font-weight: 600;
   line-height: 13px;
