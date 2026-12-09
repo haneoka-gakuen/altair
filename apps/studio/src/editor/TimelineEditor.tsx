@@ -706,8 +706,7 @@ export function TimelineEditor({
   const workspaceContext = useContext(TimelineWorkspaceContext);
   const workspaceContextRef = useRef(workspaceContext);
   workspaceContextRef.current = workspaceContext;
-  const [fit, setFit] = useState(0),
-    [trayCategory, setTrayCategory] = useState<TrayCategory>("stage"),
+  const [trayCategory, setTrayCategory] = useState<TrayCategory>("stage"),
     [sourceSetup, setSourceSetup] = useState<"mediaClip" | "timelineRef" | null>(null),
     [sourceChoice, setSourceChoice] = useState(""),
     [showImport, setShowImport] = useState(false),
@@ -922,7 +921,6 @@ export function TimelineEditor({
     session.setAuthoringSelection(source.sceneId, [source.nodeId], source.nodeId);
     setActiveTimeline({ sceneId: source.sceneId, id: source.nodeId, statement: session.getSnapshot().selectedNodeId });
     if (scope?.length) session.requestTool("timeline");
-    setFit((value) => value + 1);
   };
   const subtitleLane = typeof cue?.track.laneId === "string" ? cue.track.laneId : undefined;
   const subtitles = useMemo(() => {
@@ -1112,7 +1110,6 @@ export function TimelineEditor({
     if (!node) return;
     if (isTimeline(node)) {
       setNested((path) => [...nestedPath.map((entry) => entry.id), node.id].filter((value, index, all) => all.indexOf(value) === index));
-      setFit((value) => value + 1);
       return;
     }
     const source = isTimelineReference(node) ? sourceByKey.get(referenceKey(node)) : undefined;
@@ -1148,7 +1145,6 @@ export function TimelineEditor({
     });
     if (!placed.ok) return;
     selectCue(child.id);
-    setFit((value) => value + 1);
   };
   const dropMedia = (event: React.DragEvent<HTMLElement>, seconds: number, row: string | undefined) => {
     const id = event.dataTransfer.getData(MEDIA_DRAG_TYPE);
@@ -1279,7 +1275,6 @@ export function TimelineEditor({
     const copies = run(() => duplicateNodes(session, sceneId, [targetCue.node.id]));
     if (!copies.ok || !copies.value.length) return;
     selectCue(copies.value.at(-1)!, copies.value);
-    setFit((value) => value + 1);
   };
   const addMarkerAtPlayhead = () => {
     if (!current) return;
@@ -1317,7 +1312,6 @@ export function TimelineEditor({
       selectCue("");
       setShowImport(false);
       setSource("");
-      setFit((value) => value + 1);
       setIssue("");
     } catch (error) {
       setIssue(String(error));
@@ -1334,7 +1328,6 @@ export function TimelineEditor({
     setNested([]);
     setActiveTimeline(undefined);
     selectCue("");
-    setFit((value) => value + 1);
   };
   const contextCue = contextMenu ? cues.find((entry) => entry.node.id === contextMenu.cueId) : undefined;
   const contextReference = contextCue && isTimelineReference(contextCue.node) ? contextCue.node : undefined;
@@ -1447,7 +1440,6 @@ export function TimelineEditor({
       setActiveTimeline({ sceneId: scene.id, id, statement: session.getSnapshot().selectedNodeId });
       selectCue(id);
     }
-    setFit((value) => value + 1);
   };
   const scopeLabel = scopes.find((option) => option.id === viewTimeline?.id)?.label ?? tr("Scene");
   const toolbar = (
@@ -1628,7 +1620,7 @@ export function TimelineEditor({
           aria-label={tr("Fit to view")}
           title={tr("Fit to view")}
           disabled={!current}
-          onClick={() => setFit((value) => value + 1)}
+          onClick={() => zoomApi?.fit()}
         >
           <Maximize aria-hidden />
         </button>
@@ -1652,7 +1644,7 @@ export function TimelineEditor({
               <DropdownMenu.Item disabled={!zoomApi} onSelect={() => zoomApi?.zoomIn()}>
                 {tr("Zoom in")}
               </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => setFit((value) => value + 1)}>
+              <DropdownMenu.Item onSelect={() => zoomApi?.fit()}>
                 {tr("Fit to view")}
               </DropdownMenu.Item>
             </DropdownMenu.Content>
@@ -1705,7 +1697,6 @@ export function TimelineEditor({
                     await session.groupTimelineCommands(groupIds);
                     setActiveTimeline(undefined);
                     selectCue("");
-                    setFit((value) => value + 1);
                     setIssue("");
                   } catch (error) {
                     setIssue(error instanceof Error ? error.message : String(error));
@@ -2105,7 +2096,6 @@ export function TimelineEditor({
                   snapping={snapping}
                   locale={i18n.resolvedLanguage ?? "en"}
                   files={state.files}
-                  fit={fit}
                   onApi={setZoomApi}
                   group={dragGroup}
                   onSelect={(ids, primary) => selectCue(primary ?? "", ids)}

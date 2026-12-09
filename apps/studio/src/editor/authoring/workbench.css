@@ -1590,6 +1590,16 @@
       min-inline-size: 0;
       gap: var(--md-sys-spacing-1);
     }
+    .author-workbench .author-stage-bar[data-transport="timeline"] .author-stage-position {
+      flex-direction: column;
+      justify-content: center;
+      gap: 0;
+    }
+    .author-workbench .author-stage-bar[data-transport="timeline"] .author-stage-position input {
+      min-block-size: 28px;
+      block-size: 28px;
+      margin: 0;
+    }
     .author-workbench .author-stage-position input {
       min-inline-size: 28px;
     }

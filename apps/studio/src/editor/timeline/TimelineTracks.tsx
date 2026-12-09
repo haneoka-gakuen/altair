@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -87,7 +86,7 @@ export function trackRows(
 }
 
 function rulerStep(pixelsPerSecond: number) {
-  return STEPS.find((step) => step * pixelsPerSecond >= 64) ?? STEPS.at(-1)!;
+  return STEPS.find((step) => step * pixelsPerSecond >= 64) ?? Math.ceil(64 / pixelsPerSecond / 60) * 60;
 }
 
 function useWaveforms(cues: readonly TimelineCue[], files: readonly ProjectFile[]) {
@@ -153,7 +152,6 @@ export function TimelineTracks({
   snapping,
   locale,
   files,
-  fit,
   onApi,
   group,
   onSelect,
@@ -176,7 +174,6 @@ export function TimelineTracks({
   snapping: boolean;
   locale: string;
   files: readonly ProjectFile[];
-  fit: number;
   onApi?(api: TimelineTracksApi | null): void;
   /** Expands dragged clips to the clips linked to them. Anchored followers are previewed automatically. */
   group?(ids: readonly string[]): readonly string[];
@@ -190,7 +187,7 @@ export function TimelineTracks({
   onMarkerMove(id: string, seconds: number): void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
-  const [pixelsPerSecond, setPixelsPerSecond] = useState(80);
+  const [pixelsPerSecond, setPixelsPerSecond] = useState(48);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
   const [dropAt, setDropAt] = useState<{ seconds: number; row?: string } | null>(null);
@@ -249,21 +246,18 @@ export function TimelineTracks({
       .find((node) => node instanceof HTMLElement && node.dataset.row);
     return (target as HTMLElement | undefined)?.dataset.row;
   };
-  const fitView = () => {
-    const element = scroller.current;
-    if (!element) return;
-    const available = Math.max(120, element.clientWidth - HEADER - 16);
-    setPixelsPerSecond(Math.min(2000, Math.max(4, available / Math.max(5, duration, ...markers.map((m) => m.timeSeconds)))));
-  };
-  useLayoutEffect(fitView, [fit]);
   useEffect(() => {
+    const minimum = () => Math.max(120, (scroller.current?.clientWidth ?? 0) - HEADER - 16) / end;
     onApi?.({
       zoomIn: () => setPixelsPerSecond((value) => Math.min(2000, value * 1.5)),
-      zoomOut: () => setPixelsPerSecond((value) => Math.max(4, value / 1.5)),
-      fit: fitView,
+      zoomOut: () => setPixelsPerSecond((value) => Math.max(Math.min(4, minimum()), value / 1.5)),
+      fit: () => {
+        if (scroller.current) scroller.current.scrollLeft = 0;
+        setPixelsPerSecond(minimum());
+      },
     });
     return () => onApi?.(null);
-  });
+  }, [onApi, end]);
   useEffect(() => {
     const element = scroller.current;
     if (!element || playhead === undefined) return;
@@ -409,7 +403,7 @@ export function TimelineTracks({
         event.preventDefault();
         const element = scroller.current!;
         const anchor = timeAt(event.clientX);
-        const next = Math.min(2000, Math.max(4, pixelsPerSecond * (event.deltaY < 0 ? 1.2 : 1 / 1.2)));
+        const next = Math.min(2000, Math.max(Math.min(4, (element.clientWidth - HEADER - 16) / end), pixelsPerSecond * (event.deltaY < 0 ? 1.2 : 1 / 1.2)));
         setPixelsPerSecond(next);
         requestAnimationFrame(() => {
           element.scrollLeft = Math.max(0, anchor * next - (event.clientX - element.getBoundingClientRect().left - HEADER));
