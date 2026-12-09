@@ -695,7 +695,9 @@ export class RouteMonitor {
     const text = path ? this.session.document(path)?.text : undefined;
     const statements = new Map<string, { id: string; line: number; label: string }>();
     for (const statement of text ? nativeStatements(text) : []) {
-      const content = statement.content.replace(/\s+/gu, " ").trim();
+      const content = ["ChoiceSet", "ChoiceShow"].includes(statement.node.type.name)
+        ? ""
+        : statement.content.replace(/\s+/gu, " ").trim();
       const full = content && content !== statement.name ? `${statement.name}: ${content}` : statement.name;
       const entry = {
         id: statement.id,
